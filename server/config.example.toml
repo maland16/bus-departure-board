@@ -73,3 +73,30 @@ public_url = "https://board.devinmalanaphy.com/v1"
 ssh_key = "~/.ssh/busboard_publish"
 # How often to fetch the published index.json back, to check what the boards would actually get
 verify_interval_s = 600
+
+[grafana]
+# The boards' telemetry is forwarded here as Influx line protocol (Grafana Cloud's
+# /api/v1/push/influx/write with the instance's user id and an API token). Off: it's still
+# kept in busboard.db and shown on the dashboard.
+enabled = false
+url = "https://prometheus-prod-56-prod-us-east-2.grafana.net/api/v1/push/influx/write"
+user = ""
+token = ""
+timeout_s = 10
+
+[boards]
+# The boards sync over LTE (POST /v1/boards/<device>/sync): telemetry up, departures down.
+# Every response tells the board when to sync next: default_sync_interval_s normally, or
+# idle_sync_interval_s when the stop has no departure within idle_lookahead_s.
+default_sync_interval_s = 360
+idle_sync_interval_s = 1800
+idle_lookahead_s = 7200
+
+# One table per board. The token must match BOARD_TOKEN in its credentials.h; the stop is
+# what it gets departures for. fw/firmware_url are groundwork for OTA updates: when fw is set
+# and differs from what the board reports, the response carries ctl.ota (see docs/ota.md).
+[boards.devices."departure-board-001"]
+token = "change-me"
+stop = "1117"
+fw = ""
+firmware_url = ""

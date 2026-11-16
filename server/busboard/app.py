@@ -3,6 +3,9 @@ improve the estimates (archived feeds, the predictions it served, observed depar
 
 Run with:  uv run uvicorn busboard.app:app --host 0.0.0.0 --port 8080
 
+The boards sync here over LTE (POST /v1/boards/<device>/sync, see boards.py): their telemetry goes into
+busboard.db and on to Grafana, and they get the stop's departures back.
+
 Work, all off the request path:
   every realtime_poll_interval_s  fetch the realtime feeds, note departures seen in vehicle positions,
                                   compute every stop's departures once, write and push the payloads
@@ -22,11 +25,12 @@ import shutil
 import sys
 import time
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from . import dashboard
 from .archive import EventLog, InputArchive
+from .boards import BadSync, BoardRegistry, GrafanaForwarder
 from .config import load_config
 from .departures import Departure, board_departures, compute_departures
 from .drift import DriftModel
@@ -54,6 +58,11 @@ drift = DriftModel(window_s=cfg.drift_window_s) if cfg.drift_correction else Non
 store = Store(cfg.data_dir / "busboard.db")
 events = EventLog(cfg.data_dir)
 archive = InputArchive(cfg.data_dir)
+GRAFANA = cfg.grafana_enabled and bool(cfg.grafana_url)
+grafana = GrafanaForwarder(cfg.grafana_url, cfg.grafana_user, cfg.grafana_token, cfg.grafana_timeout_s,
+                           on_error=lambda err: events.write("grafana_error" if err else "grafana_recovered", error=err)
+                           ) if GRAFANA else None
+boards = BoardRegistry(cfg, store, events, grafana)
 observer: DepartureObserver | None = None
 started_at = time.time()
 
@@ -125,6 +134,20 @@ def _payload(code: str, now: int, deps: list[Departure] | None = None) -> dict:
         deps = _compute(idx, _display_realtime(), code, now)
     return build_payload(code, _stop_name(idx, code), board_departures(deps, cfg.payload_rows), now, idx.tz,
                          live=realtime_is_live(now))
+
+
+def _board_payload(code: str, now: int) -> dict | None:
+    """The payload a board gets: the one last computed for its stop, or computed now (e.g. just
+    after startup). None when the stop isn't one we can serve."""
+    if code in _payloads:
+        return _payloads[code]
+    if code not in cfg.stops or static.index is None or static.index.stop_id_for(code) is None:
+        return None
+    try:
+        return _payload(code, now)
+    except Exception:
+        log.exception("payload for board stop %s failed", code)
+        return None
 
 
 def trip_match_rate() -> tuple[int, int]:
@@ -375,6 +398,7 @@ def problems(now: float | None = None) -> list[str]:
         out.append("Publishing is off (see [publish] in config.toml): the boards aren't getting updates from here.")
     if cycle_status["at"] and now - cycle_status["at"] > 3 * cfg.realtime_poll_interval_s + 60:
         out.append(f"The update cycle hasn't run for {int(now - cycle_status['at'])} s.")
+    out += board_problems(now)
     matched, total = trip_match_rate()
     if total >= 20 and matched / total < 0.9:
         out.append(f"Only {matched}/{total} realtime trips are in the static feed.")
@@ -388,9 +412,72 @@ def problems(now: float | None = None) -> list[str]:
     return out
 
 
+def board_problems(now: float) -> list[str]:
+    out = []
+    if GRAFANA and grafana.last_error:
+        out.append(f"Telemetry isn't reaching Grafana: {grafana.last_error}")
+    for name, b in boards.boards.items():
+        if b.cfg.stop and (b.cfg.stop not in cfg.stops):
+            out.append(f"Board {name} is configured for stop {b.cfg.stop}, which isn't in `stops`.")
+        if not dashboard.in_service_hours(now):
+            continue
+        limit = 3 * max(cfg.boards_default_sync_interval_s, (b.last_ctl or {}).get("sync_in", 0)) + 120
+        if b.last_sync_at is None:
+            if now - started_at > limit:
+                out.append(f"Board {name} hasn't synced since the server started.")
+        elif now - b.last_sync_at > limit:
+            out.append(f"Board {name} hasn't synced for {int(now - b.last_sync_at) // 60} min.")
+    return out
+
+
 @app.get("/", response_class=HTMLResponse)
 def status_page():
     return dashboard.render(sys.modules[__name__])
+
+
+# ---- boards ----------------------------------------------------------------
+
+@app.post("/v1/boards/{device}/sync")
+async def board_sync(device: str, request: Request):
+    """A board's LTE sync: its wake-up records in, the stop's departures and control fields out."""
+    board = boards.get(device)
+    if board is None:
+        raise HTTPException(404, "unknown board")
+    if not board.check_token(request.headers.get("X-Board-Token")):
+        raise HTTPException(401, "bad token")
+    try:
+        body = await request.json()
+    except ValueError:
+        raise HTTPException(400, "body is not JSON")
+    if not isinstance(body, dict) or body.get("device") not in (None, device):
+        raise HTTPException(400, "device mismatch")
+    now = int(time.time())
+    try:
+        rows = await asyncio.to_thread(boards.ingest, device, body, now)
+    except BadSync as e:
+        raise HTTPException(400, str(e))
+    board.last_request_bytes = int(request.headers.get("content-length") or 0)
+    stop = board.cfg.stop or str(body.get("stop", ""))
+    payload = _board_payload(stop, now)
+    if payload is None:
+        # Still answer: the telemetry is in, and the board keeps whatever departures it had
+        payload = {"v": 1, "now": now, "tz": 0, "live": False, "stop": stop, "name": "", "deps": [], "alerts": []}
+    ctl = boards.control(device, payload, now)
+    log.info("board %s synced: %d wake records, fw %s, next in %d s", device, len(rows), board.fw, ctl["sync_in"])
+    return JSONResponse({**payload, "ctl": ctl})
+
+
+@app.get("/v1/boards/{device}/payload")
+def board_payload(device: str):
+    """What the board would get back right now (without a token: it's the published payload)."""
+    board = boards.get(device)
+    if board is None:
+        raise HTTPException(404, "unknown board")
+    now = int(time.time())
+    payload = _board_payload(board.cfg.stop, now)
+    if payload is None:
+        raise HTTPException(404, f"stop {board.cfg.stop} isn't being served")
+    return {**payload, "ctl": {"sync_in": boards.control(device, payload, now)["sync_in"], "ota": None}}
 
 
 @app.get("/stops/{code}/departures")
@@ -446,6 +533,8 @@ def health():
             "disk_free_bytes": shutil.disk_usage(cfg.data_dir).free if cfg.data_dir.exists() else None,
         },
         "drift": _drift_status(now) if drift and idx else "disabled",
+        "boards": boards.status(now),
+        "grafana": grafana.status() if GRAFANA else "disabled",
     }
     return JSONResponse(body, status_code=200 if ok else 503)
 

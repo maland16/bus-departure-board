@@ -58,7 +58,7 @@ def test_compare_db_is_migrated_to_predictions(tmp_path):
     assert (m["comparison_rows"], m["predictions_kept"]) == (4, 2)
     db = sqlite3.connect(tmp_path / "busboard.db")
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
-    assert tables == {"predictions", "observed_departures"}
+    assert tables == {"predictions", "observed_departures", "telemetry"}
     rows = db.execute("SELECT trip_id, est, src, drift_s FROM predictions ORDER BY trip_id").fetchall()
     assert rows == [("A", 1660, 2, 30), ("B", 1700, 0, 0)]
     # The drift model can warm-start from the migrated rows: raw estimate = logged - drift

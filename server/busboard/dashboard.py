@@ -1,4 +1,5 @@
-"""The status page at /: is the server doing its job (publishing fresh departures), and is it logging?
+"""The status page at /: is the server doing its job (serving the boards fresh departures), are the boards
+checking in, and is it logging?
 
 Rendered on the server from in-memory state; the database and disk figures are cached for a minute
 so a page left open (it refreshes every 30 s) costs the Pi next to nothing.
@@ -14,8 +15,16 @@ import threading
 import time
 from pathlib import Path
 
+from .boards import DISPLAY_RESULTS, OTA_STATES, SYNC_RESULTS
+
 STATS_TTL_S = 60
 EVENTS_SHOWN = 25
+SERVICE_HOURS = (4, 23)  # local; the boards sleep outside these (WAKE_UP_TIME_HOUR/SLEEP_TIME_HOUR in the firmware)
+
+
+def in_service_hours(now: float) -> bool:
+    hour = dt.datetime.fromtimestamp(now).hour
+    return SERVICE_HOURS[0] <= hour < SERVICE_HOURS[1]
 _stats_lock = threading.Lock()
 _stats: dict = {"at": 0.0}
 
@@ -37,6 +46,8 @@ def _cached_stats(a, now: float) -> dict:
             disk=shutil.disk_usage(a.cfg.data_dir) if a.cfg.data_dir.exists() else None,
             drift=_drift_by_stop(a, int(now)),
             events=_recent_events(a.events.dir, EVENTS_SHOWN),
+            telemetry={name: a.store.latest_telemetry(name) for name in a.boards.boards},
+            telemetry_counts=a.store.telemetry_counts_since(since),
         )
         return _stats
 
@@ -132,6 +143,51 @@ def _next_deps(payload: dict | None, now: int) -> str:
     return " ".join(parts) or '<span class="muted">none in 3 h</span>'
 
 
+def _board_rows(a, st: dict, now: float) -> str:
+    rows = []
+    for name, b in a.boards.status(now).items():
+        last = st["telemetry"].get(name) or {}
+        sync = last.get("last_sync") or {}
+        counts = st["telemetry_counts"].get(name, {})
+        seen = b["last_sync_age_s"]
+        if seen is None and last:
+            seen = now - last.get("received_at", now)
+        ok = seen is not None and seen <= 3 * a.cfg.boards_default_sync_interval_s + 120
+        lte = "–"
+        if sync:
+            lte = (f'{_e(sync.get("lte_operator") or "?")} B{sync.get("lte_band", "?")} '
+                   f'RSRP {sync.get("lte_rsrp", "?")} dBm, RSSI {sync.get("lte_rssi", "?")} dBm, '
+                   f'SINR {sync.get("lte_sinr", "?")} dB'
+                   f'<br><span class="muted">{"PSM" if sync.get("lte_psm") else "no PSM"}, '
+                   f'{"cold boot" if sync.get("lte_cold_boot") else "warm"}, '
+                   f'{sync.get("lte_total_ms", "?")} ms, {SYNC_RESULTS.get(sync.get("sync_result"), "?")}</span>')
+        power = "–"
+        if last:
+            power = (f'{last.get("battery_mv", 0) / 1000:.2f} V batt, {last.get("solar_mv", 0) / 1000:.2f} V solar'
+                     f'<br><span class="muted">{last.get("chip_temp_dc", 0) / 10:.1f} °C, '
+                     f'{DISPLAY_RESULTS.get(last.get("display_result"), "?")}, '
+                     f'{last.get("awake_ms", "?")} ms awake</span>')
+        fw = _e(b["fw"] or "?")
+        if b["wanted_fw"] and b["fw"] and b["fw"] != b["wanted_fw"]:
+            fw += f' <span class="bad">→ {_e(b["wanted_fw"])}</span>'
+        if b["ota_pending"]:
+            fw += f' <span class="muted">(OTA {_e(OTA_STATES.get(1))}: {_e(b["ota_pending"])})</span>'
+        day = (f'{counts.get("wakes", 0)} wakes, {counts.get("syncs", 0)} syncs'
+               + (f', <span class="bad">{counts["failed_syncs"]} failed</span>' if counts.get("failed_syncs") else "")
+               + f', {counts.get("refreshes", 0)} refreshes') if counts else "–"
+        rows.append(
+            f'<tr><td><a href="/v1/boards/{_e(name)}/payload">{_e(name)}</a><br><span class="muted">stop {_e(b["stop"])}</span></td>'
+            f'<td>{_flag(ok, _ago(seen))}'
+            + (f'<br><span class="muted">{b["last_wakes"]} records, next in {b["last_ctl"]["sync_in"]} s</span>'
+               if b["last_ctl"] else "")
+            + f'</td><td>{power}</td><td>{lte}</td><td>{fw}</td><td>{day}</td></tr>')
+    if not rows:
+        return '<p class="muted">No boards in config.toml (<code>[boards.devices]</code>).</p>'
+    return ('<div class="wrap"><table><thead><tr><th>Board</th><th>Last sync</th><th>Power (last wake)</th>'
+            '<th>LTE (last sync)</th><th>Firmware</th><th>Last 24 h</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>')
+
+
 # ---- page
 
 def render(a) -> str:
@@ -142,7 +198,7 @@ def render(a) -> str:
     problems = a.problems(now)
     matched, total = a.trip_match_rate()
 
-    banner = ('<div class="banner ok"><b>All good.</b> Departures are being published and logged.</div>'
+    banner = ('<div class="banner ok"><b>All good.</b> Departures are being served and logged.</div>'
               if not problems else
               '<div class="banner warn"><b>Needs attention</b><ul>'
               + "".join(f"<li>{_e(p)}</li>" for p in problems) + "</ul></div>")
@@ -163,7 +219,20 @@ def render(a) -> str:
             ("Public URL", f'<a href="{_e(ps["public_url"])}/index.json">{_e(ps["public_url"])}</a>'),
         ])
     else:
-        publishing = '<p class="bad">Off. Set <code>[publish] enabled</code> and <code>target</code> in config.toml.</p>'
+        publishing = '<p class="muted">Off (<code>[publish]</code> in config.toml). The boards sync here directly.</p>'
+
+    # Telemetry forwarding
+    if a.GRAFANA:
+        gs = a.grafana.status()
+        telemetry = _dl([
+            ("Last push", _flag(gs["error"] is None and gs["last_ok_age_s"] is not None, _ago(gs["last_ok_age_s"]))),
+            ("Points sent", f'{gs["sent_points"]:,}'
+             + (f' <span class="bad">({gs["dropped_batches"]} batches dropped)</span>' if gs["dropped_batches"] else "")
+             + (f' <span class="muted">({gs["queued"]} queued)</span>' if gs["queued"] else "")),
+            ("Last error", _e(gs["error"] or "none")),
+        ])
+    else:
+        telemetry = '<p class="muted">Not forwarded to Grafana (<code>[grafana]</code> in config.toml); kept in busboard.db.</p>'
 
     # Feeds
     cyc = a.cycle_status
@@ -249,10 +318,12 @@ def render(a) -> str:
 <meta http-equiv="refresh" content="30"><title>Busboard status</title>{STYLE}</head><body>
 <header><h1>Busboard server</h1><span class="muted">{generated} · up {_dur(now - a.started_at)} · {_rss()} RSS</span></header>
 {banner}
+<section><h2>Boards</h2>{_board_rows(a, st, now)}</section>
 <div class="grid">
-<section><h2>Publishing</h2>{publishing}</section>
 <section><h2>Feeds</h2>{feeds}</section>
+<section><h2>Telemetry → Grafana</h2>{telemetry}</section>
 <section><h2>Logging</h2>{logging_}</section>
+<section><h2>Static publishing</h2>{publishing}</section>
 </div>
 <section><h2>Stops</h2>{stops}
 <p class="muted">Next: route and minutes as published (~ estimated from another stop, s schedule only).

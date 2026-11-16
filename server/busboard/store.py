@@ -5,6 +5,8 @@ data/busboard.db
                         (est includes the drift correction; est - drift_s is the raw estimate), with the
                         Departure's debug fields. `shown`: the row was in the published payload.
   observed_departures   when buses actually left the watched stops, from vehicle positions (observe.py)
+  telemetry             one row per board wake-up, uploaded in batches at each LTE sync (boards.py); the
+                        common numbers as columns, everything as JSON in `raw`
 
 Until 2026-11 this was compare.db, which also compared every row with UCOP's predictions. On first
 start the old file is renamed and our side of its comparison rows is kept as predictions.
@@ -12,6 +14,7 @@ start the old file is renamed and our side of its comparison rows is kept as pre
 
 from __future__ import annotations
 
+import json
 import logging
 import sqlite3
 import threading
@@ -39,6 +42,13 @@ CREATE TABLE IF NOT EXISTS observed_departures (
   PRIMARY KEY (service_date, trip_id, stop_code, stop_sequence)
 );
 CREATE INDEX IF NOT EXISTS observed_by ON observed_departures(departed_by);
+CREATE TABLE IF NOT EXISTS telemetry (
+  device TEXT NOT NULL, t INTEGER NOT NULL, received_at INTEGER NOT NULL, synced INTEGER, sync_result INTEGER,
+  fw TEXT, battery_mv INTEGER, solar_mv INTEGER, chip_temp_dc INTEGER, awake_ms INTEGER, refresh_ms INTEGER,
+  display_result INTEGER, display_mode INTEGER, http_code INTEGER, lte_total_ms INTEGER, lte_rsrp INTEGER,
+  lte_rssi INTEGER, lte_psm INTEGER, lte_cold_boot INTEGER, wake_count INTEGER, crash_count INTEGER, raw TEXT
+);
+CREATE INDEX IF NOT EXISTS telemetry_device_t ON telemetry(device, t);
 """
 
 # Departure fields stored as-is (the rest of the columns are filled in by record_predictions)
@@ -62,6 +72,12 @@ FROM rows
 WHERE our_est IS NOT NULL AND service_date IS NOT NULL AND trip_id IS NOT NULL
   AND category NOT IN ('ucop_only', 'ucop_departed', 'ours_terminating')
 """
+
+
+TELEMETRY_COLUMNS = ["device", "t", "received_at", "synced", "sync_result", "fw", "battery_mv", "solar_mv",
+                     "chip_temp_dc", "awake_ms", "refresh_ms", "display_result", "display_mode", "http_code",
+                     "lte_total_ms", "lte_rsrp", "lte_rssi", "lte_psm", "lte_cold_boot", "wake_count", "crash_count",
+                     "raw"]
 
 
 class Store:
@@ -145,11 +161,23 @@ class Store:
                  for o in departures],
             )
 
+    def record_telemetry(self, rows: list[dict]) -> None:
+        """rows: expanded wake records from boards.wake_rows()."""
+        if not rows:
+            return
+        values = [tuple([r.get(c) for c in TELEMETRY_COLUMNS[:-1]] + [json.dumps(r, separators=(",", ":"))])
+                  for r in rows]
+        with self._lock, self._db:
+            self._db.executemany(
+                f"INSERT INTO telemetry ({','.join(TELEMETRY_COLUMNS)}) VALUES ({','.join('?' * len(TELEMETRY_COLUMNS))})",
+                values)
+
     def prune(self, retention_days: int) -> None:
         cutoff = int(time.time()) - retention_days * 86400
         with self._lock, self._db:
             self._db.execute("DELETE FROM predictions WHERE ts < ?", (cutoff,))
             self._db.execute("DELETE FROM observed_departures WHERE departed_by < ?", (cutoff,))
+            self._db.execute("DELETE FROM telemetry WHERE received_at < ?", (cutoff,))
 
     # ---- reading
     def accuracy(self, since: int, lo_s: int = 300, hi_s: int = 1200, max_uncertainty_s: int = 90) -> dict[str, dict]:
@@ -194,6 +222,33 @@ class Store:
             for r in self._db.execute(
                     "SELECT stop_code, COUNT(*) FROM observed_departures WHERE departed_by >= ? GROUP BY 1", (since,)):
                 out.setdefault(r[0], {"predictions": 0, "observed": 0})["observed"] = r[1]
+        return out
+
+    def latest_telemetry(self, device: str) -> dict | None:
+        """The newest wake record of a board (expanded, from `raw`), and its newest synced one as
+        "last_sync" (the LTE readings live there)."""
+        with self._lock:
+            row = self._db.execute("SELECT raw FROM telemetry WHERE device = ? ORDER BY t DESC LIMIT 1",
+                                   (device,)).fetchone()
+            sync = self._db.execute("SELECT raw FROM telemetry WHERE device = ? AND synced = 1 ORDER BY t DESC LIMIT 1",
+                                    (device,)).fetchone()
+        if row is None:
+            return None
+        out = json.loads(row["raw"])
+        out["last_sync"] = json.loads(sync["raw"]) if sync else None
+        return out
+
+    def telemetry_counts_since(self, since: int) -> dict[str, dict]:
+        """Per device: wake-ups recorded, syncs, failed syncs, display refreshes since `since`."""
+        out: dict[str, dict] = {}
+        with self._lock:
+            for r in self._db.execute(
+                    """SELECT device, COUNT(*) AS wakes, SUM(synced) AS syncs,
+                              SUM(synced AND sync_result != 1) AS failed_syncs,
+                              SUM(display_result = 1) AS refreshes, MAX(awake_ms) AS max_awake_ms
+                       FROM telemetry WHERE t >= ? GROUP BY device""", (since,)):
+                out[r["device"]] = {"wakes": r["wakes"], "syncs": r["syncs"] or 0, "failed_syncs": r["failed_syncs"] or 0,
+                                    "refreshes": r["refreshes"] or 0, "max_awake_ms": r["max_awake_ms"]}
         return out
 
     def size_bytes(self) -> int:
