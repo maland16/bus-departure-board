@@ -4,13 +4,14 @@
 #endif
 
 #include "battery-driver.h"
+#include "board-sync.h"
 #include "credentials.h"
 #include "deep-sleep-driver.h"
 #include "display-driver.h"
+#include "ota-driver.h"
 #include "rtc-driver.h"
 #include "task-supervisor.h"
-#include "wifi-driver.h"
-#include "telemetry.h"
+#include "wake-stats.h"
 
 #define SERIAL_BAUD (115200)
 
@@ -24,25 +25,25 @@
 #define WAKE_UP_TIME_HOUR (4) // 4AM
 #define SLEEP_TIME_HOUR (12 + 11) // 11PM
 
-// Departures for the stop, published by the board server (server/ in this repo)
-#define BOARD_DATA_URL "https://board.devinmalanaphy.com/v1/stops/" CONFIGURED_STOP_ID ".json"
 // The "unavailable" screen's QR code links here (UCOP has a page for every stop)
 #define STOP_PAGE_URL "https://transit.ucop.me/stops/" CONFIGURED_STOP_ID "/"
 
 // How old the departures (from when the server made them) can get before we
-// stop showing them. Until then a failed download just redraws the last ones.
+// stop showing them. Until then a failed sync just redraws the last ones.
 #define DISPLAY_STALE_SECONDS (30 * 60)
 
-// Back off how often we wake up while wifi is down, to save battery.
-// The first few failures retry quickly in case it was just a blip.
-#define WIFI_FAILURES_BEFORE_SHORT_BACKOFF (3)
-#define WIFI_FAILURES_BEFORE_LONG_BACKOFF (6)
-#define REFRESH_INTERVAL_MINUTES (1)
-#define SHORT_BACKOFF_MINUTES (5)
-#define LONG_BACKOFF_MINUTES (15)
+// Wake-ups redraw the countdowns from the departures kept in RTC memory; the
+// modem only comes up when a sync is due (every 6 min by default, the server
+// can change it per response, see board-sync.cpp).
+#define DISPLAY_WAKE_SECONDS (90)
+#define MIN_SLEEP_SECONDS (30)
+
+// A sync can legitimately take a while (first attach on a cold modem); the
+// drivers feed the watchdog between steps, this is for a real hang
+#define WATCHDOG_TIMEOUT_MS (120000)
 
 RTC_DATA_ATTR DisplayMode lastDisplayedMode = DISPLAY_MODE_NONE;
-// When the server generated the departures we last downloaded (epoch s)
+// When the server generated the departures we last received (epoch s)
 RTC_DATA_ATTR uint32_t lastDisplayUpdateEpoch = 0;
 
 bool isNightTime(void) {
@@ -79,27 +80,24 @@ void waitForSerialMonitor(void) {
 #endif
 }
 
-uint32_t getRefreshIntervalMinutes(void) {
-  if (consecutiveWifiFailures >= WIFI_FAILURES_BEFORE_LONG_BACKOFF) {
-    return LONG_BACKOFF_MINUTES;
+// Sleep until the next 90 s tick, however long this wake-up took
+uint32_t secondsUntilNextWake(void) {
+  const uint32_t awakeS = millis() / 1000;
+  if (awakeS + MIN_SLEEP_SECONDS >= DISPLAY_WAKE_SECONDS) {
+    return MIN_SLEEP_SECONDS;
   }
-  if (consecutiveWifiFailures >= WIFI_FAILURES_BEFORE_SHORT_BACKOFF) {
-    return SHORT_BACKOFF_MINUTES;
-  }
-  return REFRESH_INTERVAL_MINUTES;
+  return DISPLAY_WAKE_SECONDS - awakeS;
 }
 
 void setup() {
-  
   esp_task_wdt_config_t twdt_config = {
-    .timeout_ms = 30000,    // Time in milliseconds (20 seconds)
-    .idle_core_mask = 0, 
+    .timeout_ms = WATCHDOG_TIMEOUT_MS,
+    .idle_core_mask = 0,
     .trigger_panic = true   // Enable panic/reset on timeout
   };
-
   esp_task_wdt_reconfigure(&twdt_config);
+  esp_task_wdt_add(NULL); // this task is watched from here on; the drivers feed it
 
-  // put your setup code here, to run once:
   Serial.begin(SERIAL_BAUD);
   waitForSerialMonitor();
   Serial.println("--- DEPARTURE BOARD STARTUP ---");
@@ -113,34 +111,37 @@ void setup() {
   initDisplayDriver();
 
   // If battery voltage is too low, go to sleep and hope for sun
-  // Must happen before initWifi(), see initBatteryDriver()
   initBatteryDriver();
   printVoltages();
   if (isBatteryBelowCutoffVoltage()) {
     lowBatteryHelper();
   }
 
-  initWifi();
-
-  // The clock is set from the departures download (updateDisplay()), so on a
-  // wake-up this is the time kept by the RTC through deep sleep.
-  // If we have a good RTC time and it's night time, sleep until morning.
+  // The clock is set from each sync, so on a wake-up this is the time kept by
+  // the RTC through deep sleep. If we have a good time and it's night, do a
+  // last sync (telemetry) and sleep until morning.
   if (getRTCValid() && isNightTime()) {
     nightTimeSleepHelper();
     // this^ call puts us to sleep for the night, so nothing below is reached
   }
 
-  // Battery is good, and it's day time, display the upcoming busses!
+  // Battery is good, and it's day time: sync if it's time, then display the upcoming busses!
+  if (isSyncDue()) {
+    syncWithServer(false);
+    otaRun();
+  } else {
+    Serial.println("No sync due; drawing from cached departures");
+  }
+
   updateDisplay();
 
-  sendTelemetryWithRetries();
-
-  deepSleepForMinutes(getRefreshIntervalMinutes());
+  deepSleepForSeconds(secondsUntilNextWake());
 }
 
 /**
  * Measured battery level is too low, we need to make sure the low battery
- * image is displayed, and sleep for a while in hopes the sun comes out
+ * image is displayed, and sleep for a while in hopes the sun comes out.
+ * The modem is left alone: it's in PSM or off, and a sync would cost the most.
  */
 void lowBatteryHelper(void) {
   Serial.println("Battery is below cutoff voltage! Sleeping in hopes of more solar");
@@ -155,7 +156,7 @@ void lowBatteryHelper(void) {
     Serial.println("Low battery display already active");
   }
 
-  deepSleepForMinutes(30);
+  deepSleepForSeconds(30 * 60);
 }
 
 void nightTimeSleepHelper(void) {
@@ -167,7 +168,9 @@ void nightTimeSleepHelper(void) {
     drawBoard(true);
   }
 
-  sendTelemetryWithRetries();
+  // Send the day's last wake-up records, then power the modem right off: PSM
+  // would still have it waking for periodic updates all night
+  syncWithServer(true);
 
   const int currentMinuteOfDay = (rtc.getHour(true) * 60) + rtc.getMinute();
   const int wakeMinuteOfDay = (WAKE_UP_TIME_HOUR * 60);
@@ -185,23 +188,12 @@ void nightTimeSleepHelper(void) {
   }
 
   Serial.printf("Sleeping for %d minute(s) until %02d:00\n", minutesUntilWake, WAKE_UP_TIME_HOUR);
-  deepSleepForMinutes((uint32_t)minutesUntilWake);
+  deepSleepForSeconds((uint32_t)minutesUntilWake * 60);
 }
 
 void updateDisplay(void) {
-  if (isWifiConnected()) {
-    esp_task_wdt_add(NULL); // Start &
-    esp_task_wdt_reset();   // feed watchdog in case things get weird
-    if (fetchBoardData(BOARD_DATA_URL)) {
-      lastDisplayUpdateEpoch = boardDataEpoch();
-    }
-    esp_task_wdt_delete(NULL);
-  } else {
-    Serial.println("No wifi; skipping download");
-  }
-
   if (!haveBoardData()) {
-    return; // nothing downloaded since power-on, leave the screen alone
+    return; // nothing received since power-on, leave the screen alone
   }
 
   const uint32_t dataAge = getTimeSinceLastUpdate();

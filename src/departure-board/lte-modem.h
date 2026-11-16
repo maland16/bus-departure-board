@@ -1,0 +1,92 @@
+#ifndef LTE_MODEM_H
+#define LTE_MODEM_H
+
+#include <Arduino.h>
+#include <Client.h>
+
+#include "wake-stats.h"
+
+// ---- Wiring (see docs/lte.md) --------------------------------------------
+// ModuleFun SIM7080G module on the XBee footprint, powered from the 3.3 V rail.
+// Its pin 2 (TXD) goes to LTE_RX_PIN, pin 3 (RXD) to LTE_TX_PIN. Pin 9 "PWR"
+// drives a transistor that pulls the modem's PWRKEY low, so it is ACTIVE HIGH
+// from here and can be left low (or floating) while we deep sleep.
+#define LTE_SERIAL Serial1
+#define LTE_RX_PIN (RX)          // Feather ESP32-S3: GPIO38
+#define LTE_TX_PIN (TX)          // Feather ESP32-S3: GPIO39
+#define LTE_PWRKEY_PIN (5)       // D5
+#define LTE_STATUS_PIN (-1)      // module pin 12, through an inverting LED stage; -1 = not wired
+#define LTE_BAUD (115200)
+
+// Build with -DLTE_AT_DEBUG (or uncomment) to echo every AT exchange on Serial
+// #define LTE_AT_DEBUG
+
+// How the modem is left between syncs, decided from whether the network grants
+// PSM. Reported in telemetry.
+enum LteMode {
+  LTE_MODE_PSM = 0,          // stays attached, sleeps in PSM, woken with a PWRKEY pulse
+  LTE_MODE_POWER_CYCLE = 1,  // powered off after every sync, cold booted next time
+};
+
+/**
+ * @brief Start the UART and get the modem answering AT: first as it is (awake),
+ * then with a PSM wake-up pulse, then with a full power-on. Fills stats.wakeMs
+ * and stats.coldBoot.
+ */
+bool lteWake(LteStats &stats);
+
+/**
+ * @brief Register on the network (CEREG 1/5) and activate the data connection.
+ * Writes the modem configuration (bands, APN, PSM) after a cold boot. Fills
+ * registerMs, pdpMs, psm. Returns a SyncResult: SYNC_OK or why not.
+ */
+SyncResult lteAttach(LteStats &stats);
+
+/**
+ * @brief Signal and cell readings (CSQ, CPSI, CBC). Best effort.
+ */
+void lteReadDiagnostics(LteStats &stats);
+
+/**
+ * @brief The network's clock (+CCLK), as epoch seconds; 0 if unavailable.
+ */
+uint32_t lteNetworkEpoch(void);
+
+/**
+ * @brief Modem firmware revision, IMEI and SIM ICCID (for the first sync after a
+ * power-on). Buffers may be left empty.
+ */
+void lteReadIdentity(char *fw, size_t fwLen, char *imei, size_t imeiLen, char *iccid, size_t iccidLen);
+
+/**
+ * @brief A TCP client on the modem for the HTTP exchange (valid after lteAttach).
+ */
+Client &lteClient(void);
+
+/**
+ * @brief Open the TCP connection with our own timeout (the library's default is 75 s).
+ */
+bool lteConnect(const char *host, uint16_t port, int timeoutS);
+
+/**
+ * @brief Done talking for now. In PSM mode the modem is left attached and drops
+ * into PSM by itself; with powerOff (night time, or power-cycle mode) it's shut
+ * down with AT+CPOWD.
+ */
+void lteSleep(bool powerOff);
+
+/**
+ * @brief Park the control pins so the modem isn't disturbed during deep sleep.
+ */
+void lteHoldPinsForSleep(void);
+
+/**
+ * @brief Give up on the modem's current state: power it off now and cold boot
+ * it at the next sync (after repeated failed syncs).
+ */
+void lteForceReset(void);
+
+LteMode lteGetMode(void);
+uint8_t lteForcedResets(void);
+
+#endif // LTE_MODEM_H

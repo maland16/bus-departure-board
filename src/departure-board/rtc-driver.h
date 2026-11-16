@@ -12,9 +12,14 @@ void initClock();
 bool getRTCValid();
 
 /**
- * @brief Set the clock from an HTTP Date header (always UTC), e.g.
- * "Sun, 08 Nov 2026 00:32:47 GMT". The board has no other time source.
+ * @brief Set the clock (epoch seconds, UTC). `source` is for the log line.
+ * The board server's "now" in every sync response is the usual source.
  */
-bool setClockFromHttpDate(const char *date);
+void setClockFromEpoch(uint32_t epoch, const char *source);
+
+/**
+ * @brief Epoch seconds for a UTC civil date and time (newlib has no timegm()).
+ */
+uint32_t epochFromCivilUtc(int year, int month, int day, int hour, int minute, int second);
 
 #endif // RTC_DRIVER_H

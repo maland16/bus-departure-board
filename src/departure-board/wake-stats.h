@@ -12,14 +12,53 @@ enum DisplayResult {
   DISPLAY_RESULT_BAD_DATA = 4, // the server sent something we can't use
 };
 
+// What an LTE sync did this wake-up (telemetry: sync_result)
+enum SyncResult {
+  SYNC_NOT_ATTEMPTED = 0,
+  SYNC_OK = 1,
+  SYNC_MODEM_DEAD = 2,     // no answer on the UART, even after a cold boot
+  SYNC_NO_NETWORK = 3,     // never registered (CEREG) in time
+  SYNC_NO_PDP = 4,         // registered but no data connection
+  SYNC_HTTP_FAILED = 5,    // TCP/HTTP transport error or non-2xx
+  SYNC_BAD_RESPONSE = 6,   // 2xx but the body wasn't a payload we understand
+};
+
+// Everything measured about the modem during one sync. All times in ms from
+// the start of that step, 0 = skipped.
+struct LteStats {
+  uint16_t wakeMs;        // PWRKEY pulse / cold boot until the modem answered AT
+  uint16_t registerMs;    // until +CEREG 1 or 5
+  uint16_t pdpMs;         // until +APP PDP: 0,ACTIVE
+  uint16_t httpMs;        // TCP connect + request + response
+  uint16_t totalMs;       // whole session incl. diagnostics and going back to sleep
+  bool coldBoot;          // the modem had to be powered on (not just woken from PSM)
+  bool psm;               // the network granted PSM (Active-Time present in +CEREG: 4)
+  int8_t rssi;            // dBm from +CSQ (0 = unknown)
+  uint8_t ber;            // +CSQ bit error rate index (99 = unknown)
+  int16_t rsrp;           // dBm from +CPSI? (0 = unknown)
+  int16_t rsrq;           // dB
+  int16_t sinr;           // dB
+  uint8_t band;           // LTE band number
+  char cellId[12];        // hex, from +CPSI?
+  char tac[8];            // hex
+  char mccMnc[8];         // e.g. "310410"
+  uint16_t modemMv;       // modem VBAT from +CBC
+  uint16_t bytesTx;       // HTTP request bytes
+  uint16_t bytesRx;       // HTTP response bytes
+  uint8_t failuresBeforeSync; // syncs in a row that failed before this one
+  uint8_t forcedResets;   // modem cold boots forced by failures since power-on
+};
+
 // What happened during this wake-up, filled in by the drivers as they go and
-// reported in telemetry. Starts zeroed on every boot.
+// recorded to the wake log right before deep sleep. Starts zeroed on every boot.
 struct WakeStats {
-  uint32_t wifiConnectMs;
-  uint32_t downloadMs;
   uint32_t refreshMs;
-  int httpCode;
+  uint32_t downloadMs;    // the HTTP exchange, for continuity with the old field
+  int httpCode;           // 0 = no sync this wake, negative = transport error
   DisplayResult displayResult;
+  SyncResult syncResult;
+  uint16_t syncInApplied; // the sync interval the server asked for (0 = default)
+  LteStats lte;
 };
 
 extern WakeStats wakeStats;

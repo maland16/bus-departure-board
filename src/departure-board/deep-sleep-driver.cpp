@@ -2,20 +2,18 @@
 
 #include <esp_sleep.h>
 
+#include "lte-modem.h"
 #include "rtc-driver.h"
+#include "wake-log.h"
 
-#define MINUTES_TO_MICROSECONDS (60ULL * 1000000ULL)
+void deepSleepForSeconds(uint32_t seconds) {
+  if (seconds == 0) seconds = 1;
+  Serial.printf("Entering deep sleep for %lu s\n", (unsigned long)seconds);
+  Serial.flush();
+  lteHoldPinsForSleep();
+  recordWake(); // last thing, so awake_ms covers everything
 
-RTC_DATA_ATTR uint32_t previousWakeAwakeMs = 0;
-
-void deepSleepForMinutes(uint32_t minutes) {
-  const uint64_t sleepUs = (uint64_t)minutes * MINUTES_TO_MICROSECONDS; // Convert to microseconds
-
-  Serial.printf("Entering deep sleep for %lu minute(s)\n", (unsigned long)minutes);
-  delay(100);
-  previousWakeAwakeMs = millis();
-
-  esp_sleep_enable_timer_wakeup(sleepUs);
+  esp_sleep_enable_timer_wakeup((uint64_t)seconds * 1000000ULL);
   esp_deep_sleep_start();
 }
 

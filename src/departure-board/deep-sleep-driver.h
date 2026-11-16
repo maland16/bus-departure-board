@@ -14,16 +14,12 @@ enum DisplayMode {
 extern DisplayMode lastDisplayedMode;
 extern uint32_t lastDisplayUpdateEpoch;
 
-// How long the previous wake-up was awake for, measured right before it went
-// to sleep (so it includes sending telemetry, unlike millis() during this one)
-extern uint32_t previousWakeAwakeMs;
-
 uint32_t getTimeSinceLastUpdate(void);
 
 /**
- * @brief Put the ESP32 into deep sleep for a specified number of minutes.
- * This function will not return! This is the end of the line bub
+ * @brief Record this wake-up in the wake log, park the modem pins and deep
+ * sleep for `seconds`. This function will not return! This is the end of the line bub
  */
-void deepSleepForMinutes(uint32_t minutes);
+void deepSleepForSeconds(uint32_t seconds);
 
 #endif // DEEP_SLEEP_DRIVER_H

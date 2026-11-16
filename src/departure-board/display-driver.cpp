@@ -1,6 +1,5 @@
 #include "display-driver.h"
 
-#include <HTTPClient.h>
 #include <ArduinoJson.h>
 #include <esp_rom_crc.h>
 
@@ -12,12 +11,9 @@
 
 #include "src/third-party/QRCode/src/rm_qrcode.h"
 
-#include "wifi-driver.h"
 #include "rtc-driver.h"
 #include "wake-stats.h"
 
-// The payload schema this firmware understands (see server/busboard/payload.py)
-#define PAYLOAD_VERSION (1)
 // Keep showing a departure this long after its estimated time, like the server does
 #define PAST_GRACE_S (60)
 
@@ -31,29 +27,8 @@
 static GxEPD2_BW<GxEPD2_750_GDEY075T7, GxEPD2_750_GDEY075T7::HEIGHT>
     display(GxEPD2_750_GDEY075T7(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY));
 
-static HTTPClient http;
-
-// ---- Departures from the last good download, kept across deep sleep so the
-// board can keep counting down on its own clock if a download fails ----
-#define MAX_DEPARTURES (12) // the server sends up to 12
-#define BOARD_ROWS (8)      // ...and the board shows the first 8 still to come
-
-struct Departure {
-  char route[8];     // e.g. "4", "24A", "BRZ"
-  char headsign[40];
-  uint32_t est;      // estimated departure, epoch s
-  uint32_t sched;    // scheduled departure, epoch s
-  uint8_t src;       // 2 predicted for this stop, 1 estimated from another stop, 0 schedule only
-};
-
-struct BoardData {
-  uint32_t now;      // when the server generated it (epoch s), 0 = no data yet
-  bool live;         // false = GP Metro's realtime feed is down, every time is the schedule
-  char stop[8];
-  char name[40];
-  uint8_t count;
-  Departure deps[MAX_DEPARTURES];
-};
+// The board shows the first 8 departures still to come
+#define BOARD_ROWS (8)
 
 RTC_DATA_ATTR static BoardData board;
 
@@ -71,17 +46,6 @@ static const int FOOTER_H = 34;
 void initDisplayDriver()
 {
     display.init(115200, true, 2, false); // Initialize display
-
-    // don't keep the TCP/TLS connection alive between calls - a reused
-    // connection that's gone stale (idle timeout, NAT/firewall drop) can
-    // hang indefinitely on write with no error and no timeout, since that
-    // happens below the level http.setTimeout() covers
-    http.setReuse(false);
-    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS); // in case the file is served via a CDN/redirect
-    http.setTimeout(8000);
-    // The board's clock is set from the web host's Date header
-    static const char *headerKeys[] = { "Date" };
-    http.collectHeaders(headerKeys, 1);
     Serial.println("Display initialized");
 }
 
@@ -93,84 +57,8 @@ uint32_t boardDataEpoch(void) {
   return board.now;
 }
 
-// ---------------------------------------------------------------------------
-// Download
-// ---------------------------------------------------------------------------
-
-static bool downloadBoardData(const char *url) {
-  client.setInsecure();
-
-  if (!http.begin(client, url)) {
-    Serial.println("http.begin() failed - malformed URL?");
-    return false;
-  }
-  Serial.printf("GET %s\n", url);
-
-  const int httpCode = http.GET();
-  wakeStats.httpCode = httpCode;
-  if (httpCode != HTTP_CODE_OK) {
-    Serial.printf("HTTP GET failed: %d (%s)\n", httpCode, http.errorToString(httpCode).c_str());
-    http.end();
-    return false;
-  }
-
-  const bool clockSet = setClockFromHttpDate(http.header("Date").c_str());
-  const String body = http.getString();
-  http.end();
-  Serial.printf("Downloaded %u bytes\n", body.length());
-
-  JsonDocument doc;
-  const DeserializationError err = deserializeJson(doc, body);
-  if (err) {
-    Serial.printf("Bad JSON from server: %s\n", err.c_str());
-    wakeStats.displayResult = DISPLAY_RESULT_BAD_DATA;
-    return false;
-  }
-  if ((doc["v"] | 0) != PAYLOAD_VERSION || (doc["now"] | 0u) == 0) {
-    Serial.printf("Unexpected payload (v=%d, now=%lu)\n", doc["v"] | 0, (unsigned long)(doc["now"] | 0u));
-    wakeStats.displayResult = DISPLAY_RESULT_BAD_DATA;
-    return false;
-  }
-
-  BoardData data = {};
-  data.now = doc["now"];
-  data.live = doc["live"] | true;
-  strlcpy(data.stop, doc["stop"] | "", sizeof(data.stop));
-  strlcpy(data.name, doc["name"] | "", sizeof(data.name));
-  for (JsonObject d : doc["deps"].as<JsonArray>()) {
-    if (data.count >= MAX_DEPARTURES) break;
-    Departure &dep = data.deps[data.count++];
-    strlcpy(dep.route, d["r"] | "", sizeof(dep.route));
-    strlcpy(dep.headsign, d["h"] | "", sizeof(dep.headsign));
-    dep.est = d["t"] | 0u;
-    dep.sched = d["s"] | dep.est;
-    dep.src = d["src"] | 0;
-  }
+void setBoardData(const BoardData &data) {
   board = data;
-
-  // Shouldn't happen (any web host sends Date), but without a clock we'd have
-  // nothing to count down from, so fall back on the server's (slightly old) time
-  if (!clockSet && !getRTCValid()) {
-    rtc.setTime(board.now);
-    rtcValid = true;
-    Serial.println("No Date header; clock set from payload time");
-  }
-
-  Serial.printf("Stop %s \"%s\": %u departures, live=%d, data %ld s old\n",
-                board.stop, board.name, board.count, board.live,
-                (long)rtc.getEpoch() - (long)board.now);
-  return true;
-}
-
-bool fetchBoardData(const char *url) {
-  wakeStats.displayResult = DISPLAY_RESULT_DOWNLOAD_FAILED;
-  const uint32_t downloadStartMs = millis();
-  const bool ok = downloadBoardData(url);
-  wakeStats.downloadMs = millis() - downloadStartMs;
-  if (ok) {
-    wakeStats.displayResult = DISPLAY_RESULT_NOT_ATTEMPTED; // until drawBoard() runs
-  }
-  return ok;
 }
 
 // ---------------------------------------------------------------------------
@@ -373,7 +261,7 @@ void drawBoard(bool clockTimesOnly) {
   }
   Serial.printf("  (%s)\n", screen.footer);
 
-  // A download failure this wake-up is the more useful thing to report, the
+  // A failed sync this wake-up is the more useful thing to report, the
   // redraw from cached data still shows up in refresh_ms
   const bool reportResult = wakeStats.displayResult == DISPLAY_RESULT_NOT_ATTEMPTED;
 

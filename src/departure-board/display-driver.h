@@ -3,6 +3,27 @@
 
 #include <GxEPD2_BW.h>
 
+// ---- Departures from the last good sync, kept across deep sleep so the board
+// can keep counting down on its own clock between syncs ----
+#define MAX_DEPARTURES (12) // the server sends up to 12
+
+struct Departure {
+  char route[8];     // e.g. "4", "24A", "BRZ"
+  char headsign[40];
+  uint32_t est;      // estimated departure, epoch s
+  uint32_t sched;    // scheduled departure, epoch s
+  uint8_t src;       // 2 predicted for this stop, 1 estimated from another stop, 0 schedule only
+};
+
+struct BoardData {
+  uint32_t now;      // when the server generated it (epoch s), 0 = no data yet
+  bool live;         // false = GP Metro's realtime feed is down, every time is the schedule
+  char stop[8];
+  char name[40];
+  uint8_t count;
+  Departure deps[MAX_DEPARTURES];
+};
+
 void initDisplayDriver(void);
 
 /**
@@ -11,10 +32,9 @@ void initDisplayDriver(void);
 void showUnavailableImage(const char *url, const char *reason);
 
 /**
- * @brief Download the stop's departures (JSON) from the board server and set
- * the clock from the response. Keeps the previous departures on failure.
+ * @brief Replace the departures (from a sync with the board server).
  */
-bool fetchBoardData(const char *url);
+void setBoardData(const BoardData &data);
 
 /**
  * @brief Whether there are departures to draw (from this or an earlier wake-up).
