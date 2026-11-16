@@ -394,7 +394,8 @@ def problems(now: float | None = None) -> list[str]:
         if publisher.last_verify and (publisher.served_lag_s is None or publisher.served_lag_s > SERVED_STALE_S):
             out.append("The web host was serving old data at the last check "
                        f"({publisher.verify_error or f'{publisher.served_lag_s} s old'}).")
-    else:
+    elif not cfg.boards:
+        # With LTE boards configured, they sync directly and publishing is optional
         out.append("Publishing is off (see [publish] in config.toml): the boards aren't getting updates from here.")
     if cycle_status["at"] and now - cycle_status["at"] > 3 * cfg.realtime_poll_interval_s + 60:
         out.append(f"The update cycle hasn't run for {int(now - cycle_status['at'])} s.")
