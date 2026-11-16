@@ -11,3 +11,5 @@ __pycache__/
 .pytest_cache/
 server/data-pi/
 server/config.toml
+server/config.*.toml
+!server/config.example.toml

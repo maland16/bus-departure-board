@@ -212,12 +212,13 @@ loginctl enable-linger busboard
 
 Then from this repo:
 
-1. `deploy.sh` copies your local `server/config.toml`, so edit that one. Add `[grafana]` (enabled, url, user, token) and a
-   `[boards.devices."departure-board-<serial>"]` entry with a long random token (`openssl rand -hex 24`).
-   Set `[publish] enabled = false` while the Pi still publishes to the web host, so the two don't both push.
+1. Give the VPS its own config: `cp server/config.toml server/config.vps.toml` (gitignored). Add `[grafana]` (enabled,
+   url, user, token) and a `[boards.devices."departure-board-<serial>"]` entry with a long random token
+   (`openssl rand -hex 24`). Set `[publish] enabled = false` while the Pi still publishes to the web host, so the two
+   don't both push. `deploy.sh` uploads `$BUSBOARD_CONFIG` (default `server/config.toml`) as the host's `config.toml`.
 2. Optionally copy the Pi's history first: `scp busbox@192.168.1.27:busboard/data/busboard.db` to
    `~busboard/busboard/data/` on the VPS (stop the Pi service briefly so the copy is consistent).
-3. `BUSBOARD_HOST=busboard@<vps> server/deploy/deploy.sh`, then `curl http://<vps>:8080/health`.
+3. `BUSBOARD_CONFIG=server/config.vps.toml server/deploy/deploy.sh busboard@<vps>`, then `curl http://<vps>:8080/health`.
 4. Add a DNS A record (e.g. `busboard.<your domain>`) and put the name, port 8080 and token in the board's
    `credentials.h` (`BOARD_SERVER_HOST`, `BOARD_SERVER_PORT`, `BOARD_TOKEN`).
 

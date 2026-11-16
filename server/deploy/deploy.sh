@@ -1,20 +1,25 @@
 #!/usr/bin/env bash
 # Copy server/ to the host (the Pi, or the VPS), install dependencies, and (re)start the service.
 # Usage: server/deploy/deploy.sh [user@host]     (or BUSBOARD_HOST=user@host)
+#        BUSBOARD_CONFIG=server/config.vps.toml server/deploy/deploy.sh busboard@<vps>
 set -euo pipefail
 
 TARGET="${1:-${BUSBOARD_HOST:-busbox@192.168.1.27}}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
+# The config isn't in git (it holds the board tokens and Grafana credentials). Each host can have its own
+# (e.g. only one of them publishes to the web host); it lands on the host as config.toml.
+CONFIG="${BUSBOARD_CONFIG:-$HERE/config.toml}"
 
-# config.toml isn't in git (it holds the board tokens and Grafana credentials); it's copied from here
-if [ ! -f "$HERE/config.toml" ]; then
-  echo "server/config.toml not found. Start from the template: cp server/config.example.toml server/config.toml" >&2
+if [ ! -f "$CONFIG" ]; then
+  echo "$CONFIG not found. Start from the template: cp server/config.example.toml server/config.toml" >&2
   exit 1
 fi
 
 rsync -a --delete \
   --exclude '.venv/' --exclude 'data/' --exclude 'data-pi/' --exclude '__pycache__/' --exclude '.pytest_cache/' \
+  --include 'config.example.toml' --exclude 'config.toml' --exclude 'config.*.toml' \
   "$HERE/" "$TARGET:busboard/"
+rsync -a "$CONFIG" "$TARGET:busboard/config.toml"
 
 ssh "$TARGET" bash -s <<'EOF'
 set -euo pipefail
