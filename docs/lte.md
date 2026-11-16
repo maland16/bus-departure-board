@@ -1,0 +1,89 @@
+# LTE (SIM7080G + Hologram)
+
+The board talks to the server over cellular: a [ModuleFun SIM7080G module](https://www.tindie.com/products/modulefun/sim7080g-lte-mnb-iot-gnss-module-xbee-footprint/)
+(LTE-M / NB-IoT, XBee footprint) with a Hologram SIM. The firmware side is `src/departure-board/lte-modem.cpp`
+(the modem) and `board-sync.cpp` (the exchange with the server); the server side is `server/busboard/boards.py`.
+
+## Wiring
+
+From the module's Hv1.0 schematic (ModuleFun/MBee-IOT-7080G on GitHub). Pin numbers are the XBee footprint, pins
+1-10 down the left with the antenna connectors at the top.
+
+| Module pin | Function | Connects to | Notes |
+| - | - | - | - |
+| 1 | VCC | 3.3 V rail | Straight into the modem's VBAT (2.7-4.8 V), no regulator on the module. Size the rail for ~0.5 A TX bursts |
+| 2 | TXD (module out) | ESP32 RX (`LTE_RX_PIN`, Feather `RX` = GPIO38) | Level-shifted to VCC, so 3.3 V logic |
+| 3 | RXD (module in) | ESP32 TX (`LTE_TX_PIN`, Feather `TX` = GPIO39) | |
+| 9 | PWR | `LTE_PWRKEY_PIN` (default D5 = GPIO5) | Drives an NPN that pulls the modem's PWRKEY low: **active HIGH** from the ESP32. Floats/low safely during deep sleep |
+| 10 | GND | GND | |
+| 12 | STATUS | `LTE_STATUS_PIN` (optional, -1 = not wired) | Through an inverting LED stage, polarity to confirm on the bench |
+| 15 | NETLIGHT | not used | Network LED |
+| 19, 20 | ADC, RI | not used | |
+
+There is no DTR or RESET pin. The pins are `#define`s at the top of `lte-modem.h`. Antennas: u.FL for LTE (needed)
+and GNSS (unused). Nano SIM slot on the module.
+
+## What a sync does
+
+1. `lteWake()`: try `AT` (the modem may be awake), then a short PWRKEY pulse (`LTE_PSM_WAKE_PULSE_MS`, wakes it from
+   PSM), then a 1.5 s pulse (power-on). A pulse over 1.2 s on a running modem would power it *off*, which is why the
+   short pulse comes first.
+2. `lteAttach()`: after a cold boot, write the configuration (below); wait for `+CEREG` 1/5 (60 s, or 180 s the first
+   time ever, when the modem scans every band); `AT+CNACT=0,1` for the data connection unless it's still up.
+3. `lteReadDiagnostics()`: `AT+CSQ`, `AT+CPSI?`, `AT+CBC` into the telemetry.
+4. One `POST /v1/boards/<device>/sync` (plain HTTP, `X-Board-Token` header, JSON): the buffered wake-up records go up,
+   the stop's departures and `ctl` (next sync interval, OTA request) come down. The clock is set from the response's
+   `now`. TCP is TinyGSM's SIM7080 client, HTTP framing is ArduinoHttpClient.
+5. `lteSleep()`: in PSM mode nothing is sent; the modem drops into PSM by itself after the network releases the
+   connection (T3324 = 2 s). At night, or in power-cycle mode, `AT+CPOWD=1`.
+
+A session is normally a few seconds from PSM, 15-30 s from a cold boot. The task watchdog is 120 s and the driver feeds
+it while waiting on the network.
+
+## Modem configuration (written after every cold boot)
+
+```
+AT+CNMP=38                               LTE only
+AT+CMNB=1                                Cat-M (Hologram's US coverage is Cat-M; NB-IoT is spotty)
+AT+CBANDCFG="CAT-M",2,4,12,13,66,71      AT&T, T-Mobile and Verizon bands; fewer bands = faster scans
+AT+CGDCONT=1,"IP","hologram"             APN (LTE_APN in credentials.h)
+AT+CNCFG=0,1,"hologram"                  the app-layer PDP context uses index 0
+AT+CEREG=4                               registration replies include the PSM timers the network granted
+AT+CEDRXS=0                              no eDRX
+AT+CPSMS=1,,,"00100001","00000001"       PSM: periodic TAU 1 h, active time 2 s
+AT+CSCLK=0                               no UART sleep (there's no DTR to wake it)
+```
+
+## Power modes
+
+- **PSM** (the default when the network grants it, `lte_psm=1` in telemetry): the modem stays registered and sleeps at
+  a few µA between syncs; waking it and sending takes a couple of seconds. The periodic TAU timer (1 h) wakes it for
+  a tracking-area update even when the board doesn't sync, which is why it's powered off for the night.
+- **Power cycle** (`lte_mode=1`, chosen automatically when PSM isn't granted, or after repeated failures): the modem
+  is powered off after every sync and cold booted at the next one. Costs more time and power per sync but needs
+  nothing from the network.
+- Low battery: the modem isn't touched at all.
+
+## Sync schedule and failures
+
+Display wake-ups every 90 s (`DISPLAY_WAKE_SECONDS`); a sync when the server's `sync_in` has elapsed (default 360 s,
+`[boards] default_sync_interval_s`; 1800 s when the stop has nothing within 2 h). Bounded to 90 s..30 min by the
+firmware. A sync is forced when there are no departures or no clock yet.
+
+After a failed sync the board keeps drawing from the departures it has (for up to 30 min, then "Data stale") and retries
+at the normal interval; after 3 failures every 15 min, after 6 every 30 min; after 4 the modem is powered off and cold
+booted at the next try (`lte_forced_resets`).
+
+## Data use
+
+A sync is about 2 KB up (8 wake records at most) and 1 KB down, so ~3 KB with TCP overhead. At 6 min during service
+hours that's ~0.75 MB/day, ~20-25 MB/month. Hologram's pay-as-you-go rate makes that a dollar or two a month.
+
+## Bench notes
+
+- First attach on a new SIM can take minutes (band scan). Watch the serial log; `LTE: registered (...)` is the
+  milestone. Build with `LTE_AT_DEBUG` defined (in `lte-modem.h`) to see every AT exchange.
+- Confirm PSM: `lte_psm` in telemetry, and that the second sync shows `lte_cold_boot=0` with a short `lte_wake_ms`.
+  If the short PWRKEY pulse doesn't wake it, lengthen `LTE_PSM_WAKE_PULSE_MS` (keep it under 1 s).
+- A rise in `brownout_count` after the modem went in means the 3.3 V rail sags under TX bursts.
+- Activate the SIM in the Hologram dashboard first; an inactive SIM registers and then gets no data session (`SYNC_NO_PDP`, 4).

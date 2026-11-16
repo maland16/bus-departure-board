@@ -8,7 +8,7 @@ graph TD;
     A["10W 6V nominal solar panel"] --> B["Charge controller / 3.3V regulator"];
     subgraph ide1 [Waterproof enclosure]
     B <--> D["LiFePo4 Cell"]
-    B -->|"Regulated 3.3V"| C[ESP32, E-Ink Display];
+    B -->|"Regulated 3.3V"| C[ESP32, E-Ink Display, SIM7080G LTE module];
     C -->|"Battery & Solar voltage sensing"| B
     end
 ```
@@ -33,3 +33,9 @@ LiFePo4 strikes a good balance between a lot of the factors listed above. It has
 
 ### Combo LiFePo4 charge controller & 3.3V regulator
 https://github.com/wagiminator/Power-Boards/tree/master/LiFePO4_Power_Board_LS_3V3 
+### LTE module
+
+The ModuleFun SIM7080G module runs from the same 3.3 V rail: its VCC pin goes straight to the modem's VBAT (rated
+2.7-4.8 V, no regulator on the module) and its UART is level-shifted to VCC. LTE-M transmit bursts draw up to
+~0.5 A for tens of milliseconds, so the rail must hold up through them; a rise in `brownout_count` in telemetry
+after the modem went in would point at the regulator. Wiring and power modes are in [lte.md](lte.md).

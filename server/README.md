@@ -95,9 +95,9 @@ FROM predictions p JOIN (SELECT *, (departed_after + departed_by) / 2 AS a FROM 
 WHERE p.ts > strftime('%s', 'now') - 7 * 86400 AND a > p.ts GROUP BY 1 ORDER BY 1;
 ```
 
-## Publishing for the boards
+## Publishing to a static web host (the WiFi boards)
 
-The boards fetch a small JSON file per stop from a static web host. After every realtime poll (30 s)
+Optional, kept for boards that still fetch over WiFi. The boards fetch a small JSON file per stop from a static web host. After every realtime poll (30 s)
 the Pi writes the files into `data/publish/v1/` and pushes them with rsync over SSH. The connection is outbound only,
 so nothing is opened on the home network. If the Pi or the home internet goes down, the files stop updating; the
 boards will see an old `now`: they keep counting down from the last departures they have, and show a "Live tracking unavailable" screen once those are 30 minutes old.
@@ -157,6 +157,26 @@ host, and the target must end in `/v1`.
 - If pushes fail with "Permission denied (publickey)", repeat step 5. Test with
   `ssh -i ~/.ssh/busboard_publish -o BatchMode=yes busboard_pub@<ssh host> true` on the Pi.
 
+## The boards
+
+Each board syncs over LTE with `POST /v1/boards/<device>/sync` (header `X-Board-Token`), see `busboard/boards.py` and
+[docs/lte.md](../docs/lte.md). The request carries its buffered per-wake telemetry; the response is the stop's payload
+(above) plus `ctl`:
+
+```json
+{"v":1,"now":...,"deps":[...],"ctl":{"sync_in":360,"ota":null}}
+```
+
+- `sync_in`: seconds until the next sync (`[boards] default_sync_interval_s`, or `idle_sync_interval_s` when the stop
+  has nothing within `idle_lookahead_s`).
+- `ota`: `null`, or `{"ver","url"}` when `[boards.devices."<device>"] fw` is set and differs from what the board runs
+  ([docs/ota.md](../docs/ota.md)).
+
+Boards and their tokens are in `config.toml` (`[boards.devices]`). Telemetry rows go into `busboard.db` (`telemetry`)
+and, with `[grafana] enabled`, are forwarded to Grafana Cloud from a background thread (field reference in
+[docs/dataSchema.md](../docs/dataSchema.md)). The dashboard's **Boards** section shows each board's last sync, power,
+LTE signal and firmware; `/health` has the same as JSON; `/v1/boards/<device>/payload` shows what a board would get.
+
 ## Running
 
 ```sh
@@ -167,13 +187,35 @@ uv run pytest
 uv run uvicorn busboard.app:app --port 8080     # BUSBOARD_CONFIG=... to use another config file
 ```
 
-## Deploying to the Pi
+## Deploying
 
 ```sh
-server/deploy/deploy.sh            # defaults to busbox@192.168.1.27
+server/deploy/deploy.sh                       # defaults to the Pi, busbox@192.168.1.27
+BUSBOARD_HOST=busboard@board.example.com server/deploy/deploy.sh   # or any user@host
 ```
 
-This copies `server/` to `~/busboard`, installs `uv` if needed, and runs it as a systemd **user** service on port 8080.
+This copies `server/` to `~/busboard`, installs `uv` if needed, enables lingering, and runs it as a systemd **user**
+service on port 8080.
+
+### On a VPS (for the LTE boards)
+
+The boards reach the server from the public internet, so it runs on a small VPS (any Debian/Ubuntu box with 1 GB is
+plenty). One-time setup as root:
+
+```sh
+adduser --disabled-password busboard && mkdir -p ~busboard/.ssh && cp ~/.ssh/authorized_keys ~busboard/.ssh/ && chown -R busboard: ~busboard/.ssh
+apt install -y rsync
+ufw allow 22 && ufw allow 80 && ufw enable
+loginctl enable-linger busboard
+# let the user service listen on :80 without root (otherwise put nginx/caddy in front of 8080)
+echo 'net.ipv4.ip_unprivileged_port_start=80' > /etc/sysctl.d/90-busboard.conf && sysctl --system
+```
+
+Then, from this repo: edit `deploy/busboard.service` to `--port 80` (or keep 8080 and forward), set the boards' tokens
+and `[grafana]` in `config.toml`, deploy with `BUSBOARD_HOST=busboard@<vps>`, and point a DNS A record at it. To keep the
+Pi's history, copy `~/busboard/data/busboard.db` over before the first start (stop the service first). Put the hostname
+and port in each board's `credentials.h` (`BOARD_SERVER_HOST`, `BOARD_SERVER_PORT`). Nothing on the home network is
+exposed; the only writable route is the token-checked sync.
 Logs (user journals aren't stored separately on the Pi, so read them from the system journal):
 `ssh busbox@192.168.1.27 journalctl _SYSTEMD_USER_UNIT=busboard.service -f`
 

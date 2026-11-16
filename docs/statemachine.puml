@@ -1,15 +1,15 @@
 @startuml
 
-state Running : regularly fetching arrival data\n and updating display 
-state Disconnected : - unable to communicate with wifi OR server\n- will keep attempting to reconnect. 
-state Sleeping : Metro has gone to sleep\nfor the night
-state LowPower : disable wifi, periodically wait\nfor battery to charge
+state Running : wakes every 90 s to redraw countdowns\nfrom cached departures; every ~6 min\n(or when the server says) syncs over LTE:\ntelemetry up, departures down
+state Disconnected : syncs keep failing (modem, network or server)\n- keeps drawing from cached data until it's 30 min old\n- retries every 15 then 30 min, cold boots the modem after 4
+state Sleeping : Metro has gone to sleep for the night\n- one last sync, modem powered off
+state LowPower : modem left alone, periodically wait\nfor battery to charge
 
 [*] --> Running
-Running --> Disconnected : Unable to fetch data
-Disconnected --> Running : Re-connected
-Running --> Sleeping : At ~11PM
-Sleeping --> Running : At 5AM
+Running --> Disconnected : Sync failed
+Disconnected --> Running : Sync succeeded
+Running --> Sleeping : At 11PM
+Sleeping --> Running : At 4AM
 Running --> LowPower : Low battery SOC
 Sleeping --> LowPower : Low battery SOC
 Disconnected --> LowPower : Low battery SOC

@@ -6,12 +6,16 @@ The goal of this project is to create a relatively low cost standalone live depa
 ```mermaid
 graph TD;
 
-    A[GPMetro GTFS Feed] --> B["Local raspberry pi server parses GTFS and posts JSON to web server"];
-    
-    B -->|JSON with upcoming departure data|C[ESP-32 Based display at bus stop];
+    A[GPMetro GTFS Feed] --> B["Board server (server/) parses GTFS and estimates departures"];
 
-    D["InfluxDB viewable via Grafana"] ---|"Telemetry Data (Batt/Solar voltage, temp, status, etc.)"|C;
+    C[ESP-32 Based display at bus stop] -->|"LTE sync every 6 min: telemetry up"| B;
+    B -->|"departures + control fields down"| C;
+    B -->|"Telemetry (Batt/Solar voltage, temp, LTE signal, status, etc.)"| D["Grafana Cloud"];
 ```
+
+The board wakes every 90 s to redraw the countdowns from the departures it has, and every 6 minutes (or when the
+server says) brings up a SIM7080G LTE-M modem for one HTTP exchange with the server: its buffered per-wake telemetry
+goes up, the stop's departures come down. Between syncs the modem sleeps in PSM. See [docs/lte.md](docs/lte.md).
 
 ## Electrical Topology
 
@@ -24,26 +28,27 @@ graph TD;
 A Good Display GDEM075T41WT: a 7.5", 800x480 black/white e-paper panel rated for -25°C to 50°C. Specs, firmware notes and wiring are in [docs/display.md](docs/display.md).
 
 ## Physical Layer Options
-- Wifi via ESP32 hardware [ Selected for version 1 ]
+- Wifi via ESP32 hardware [ Version 1 ]
     - Advantages: Built into the ESP32 hardware, easy to setup and well supported
-    - Disadvantages: Wifi is not hugely reliable outdoors, and relying on random public networks as a part of infrastructure isn't great
+    - Disadvantages: Wifi is not hugely reliable outdoors, and relying on random public networks as a part of infrastructure isn't great. In practice the deployed board lost about a third of its wake-ups to weak WiFi.
 - LoRa via external hardware
     - Advantages: LoRa has far better range and probably better reliability, and there's only one bridge to the internet instead of one on each ESP32. This solution might also be more scalable, though I'm not super familir with the scalability of LoRa used for this purpose
     - Disadvantages: Requires working around bandwith limitations (no photos sent to displays), and requires a gateway to bridge LoRa -> HTTPS. Also requires getting and using specialized LoRa hardware
-- Cellular
+- Cellular [ Selected for version 2: SIM7080G LTE-M module + Hologram SIM ]
     - Advantages: Reliability, range, throughput (can still do bitmaps). This is what the commercially available products use.
-    - Disadvantages: Cost (hardware, subscription), power consumption.
+    - Disadvantages: Cost (hardware, subscription), power consumption. Mitigated by syncing every few minutes and keeping the modem in PSM in between; ~20 MB/month.
 - A secret fourth thing??
 
 ### Arduino/ESP32 Libraries
 **GxEPD2** - E-Ink display driver  
-**WifiClientSecure** - For HTTPS  
+**TinyGSM** + **ArduinoHttpClient** - TCP/HTTP over the SIM7080G modem  
+**ArduinoJson**  
 **ESP32Time**
 
 ### Improvements for rev 2:
 - Use backplane bracket inside the waterproof case so servicing is easier
     - Attach display to backplane instead of the front of the case
     - Attach all other bits to the backplane so it can be swapped out easily if needed
-- Cellular connectivity
+- ~~Cellular connectivity~~ (done, see docs/lte.md)
 - Use [powerfeather ESP32](https://powerfeather.dev/)
-- OTA updates, versioning
+- OTA updates, versioning (groundwork in place: see docs/ota.md)
