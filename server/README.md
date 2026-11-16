@@ -199,23 +199,33 @@ service on port 8080.
 
 ### On a VPS (for the LTE boards)
 
-The boards reach the server from the public internet, so it runs on a small VPS (any Debian/Ubuntu box with 1 GB is
-plenty). One-time setup as root:
+The boards reach the server from the public internet, so it runs on a small VPS (any Debian/Ubuntu box with 1 GB RAM
+and a public IPv4 address; the modem's data connection is IPv4-only). One-time setup as root:
 
 ```sh
-adduser --disabled-password busboard && mkdir -p ~busboard/.ssh && cp ~/.ssh/authorized_keys ~busboard/.ssh/ && chown -R busboard: ~busboard/.ssh
-apt install -y rsync
-ufw allow 22 && ufw allow 80 && ufw enable
+adduser --disabled-password --gecos '' busboard
+mkdir -p ~busboard/.ssh && cp ~/.ssh/authorized_keys ~busboard/.ssh/ && chown -R busboard: ~busboard/.ssh
+apt update && apt install -y rsync unattended-upgrades ufw
+ufw allow 22/tcp && ufw allow 8080/tcp && ufw enable
 loginctl enable-linger busboard
-# let the user service listen on :80 without root (otherwise put nginx/caddy in front of 8080)
-echo 'net.ipv4.ip_unprivileged_port_start=80' > /etc/sysctl.d/90-busboard.conf && sysctl --system
 ```
 
-Then, from this repo: edit `deploy/busboard.service` to `--port 80` (or keep 8080 and forward), set the boards' tokens
-and `[grafana]` in `config.toml`, deploy with `BUSBOARD_HOST=busboard@<vps>`, and point a DNS A record at it. To keep the
-Pi's history, copy `~/busboard/data/busboard.db` over before the first start (stop the service first). Put the hostname
-and port in each board's `credentials.h` (`BOARD_SERVER_HOST`, `BOARD_SERVER_PORT`). Nothing on the home network is
-exposed; the only writable route is the token-checked sync.
+Then from this repo:
+
+1. `deploy.sh` copies your local `server/config.toml`, so edit that one. Add `[grafana]` (enabled, url, user, token) and a
+   `[boards.devices."departure-board-<serial>"]` entry with a long random token (`openssl rand -hex 24`).
+   Set `[publish] enabled = false` while the Pi still publishes to the web host, so the two don't both push.
+2. Optionally copy the Pi's history first: `scp busbox@192.168.1.27:busboard/data/busboard.db` to
+   `~busboard/busboard/data/` on the VPS (stop the Pi service briefly so the copy is consistent).
+3. `BUSBOARD_HOST=busboard@<vps> server/deploy/deploy.sh`, then `curl http://<vps>:8080/health`.
+4. Add a DNS A record (e.g. `busboard.<your domain>`) and put the name, port 8080 and token in the board's
+   `credentials.h` (`BOARD_SERVER_HOST`, `BOARD_SERVER_PORT`, `BOARD_TOKEN`).
+
+The service stays on 8080 so the same unit file works on the Pi and the VPS. To serve on :80 instead, add
+`net.ipv4.ip_unprivileged_port_start=80` under `/etc/sysctl.d/`, change `--port` in `deploy/busboard.service`, and open
+80 in the firewall. Nothing on the home network is exposed; the only writable route is the token-checked sync, and the
+dashboard, `/health` and departures are readable by anyone who knows the address.
+
 Logs (user journals aren't stored separately on the Pi, so read them from the system journal):
 `ssh busbox@192.168.1.27 journalctl _SYSTEMD_USER_UNIT=busboard.service -f`
 
