@@ -227,6 +227,22 @@ The service stays on 8080 so the same unit file works on the Pi and the VPS. To 
 80 in the firewall. Nothing on the home network is exposed; the only writable route is the token-checked sync, and the
 dashboard, `/health` and departures are readable by anyone who knows the address.
 
+#### Host metrics (Grafana Alloy)
+
+The VPS sends its own CPU, memory, disk and network metrics to Grafana Cloud with Grafana Alloy, labelled like
+Grafana Cloud's Linux Server integration (`job="integrations/node_exporter"`, `instance=<hostname>`). Set up as root:
+
+```sh
+mkdir -p /etc/apt/keyrings && curl -fsSL https://apt.grafana.com/gpg.key | gpg --dearmor -o /etc/apt/keyrings/grafana.gpg
+echo "deb [signed-by=/etc/apt/keyrings/grafana.gpg] https://apt.grafana.com stable main" > /etc/apt/sources.list.d/grafana.list
+apt-get update && apt-get install -y alloy
+```
+
+Copy `deploy/alloy/config.alloy` to `/etc/alloy/config.alloy` and append the credentials to `/etc/default/alloy`
+(`chmod 600`): `GCLOUD_PROM_URL` (the `[grafana]` url's host + `/api/prom/push`), `GCLOUD_PROM_USER` and
+`GCLOUD_PROM_TOKEN` (the same user and token as `[grafana]`). Then `systemctl enable --now alloy`. Alloy uses about
+200 MB of RAM.
+
 Logs (user journals aren't stored separately on the Pi, so read them from the system journal):
 `ssh busbox@192.168.1.27 journalctl _SYSTEMD_USER_UNIT=busboard.service -f`
 
