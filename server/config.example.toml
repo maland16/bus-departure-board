@@ -6,7 +6,7 @@
 # Every stop gets a published payload, logged predictions and observed departures (from vehicle
 # positions) for accuracy analysis.
 stops = ["1117", "1131", "1054", "372", "132", "175", "168", "118", "136", "113",
-         "586", "585", "148", "147"]
+         "586", "585", "148", "147", "393"]
 
 # Relative paths are relative to this file
 data_dir = "data"
