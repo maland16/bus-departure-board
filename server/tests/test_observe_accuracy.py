@@ -102,3 +102,25 @@ def test_accuracy_tool_end_to_end(tmp_path, capsys):
     assert len(scored) == 3
     assert all(r["trip_id"] == "T_STOP" and r["error_s"] == local(2026, 11, 6, 18, 8) - r["actual"] for r in scored)
     assert "1 observed departures" in capsys.readouterr().out
+
+
+def test_driving_through_to_an_early_layover_is_a_departure(index):
+    # T_LAYOVER starts 21:00 and lays over at 0:1112 (seq 3); the bus comes straight off its last trip
+    obs = DepartureObserver({"0:1117"})
+    seen = []
+    for (h, m), stop, status in [((20, 45), "0:1117", STOPPED_AT), ((20, 47), "0:1112", IN_TRANSIT_TO),
+                                 ((20, 50), "0:1112", STOPPED_AT), ((20, 58), "0:1112", STOPPED_AT)]:
+        seen += obs.update(index, positions("T_LAYOVER", "V1", local(2026, 11, 6, h, m), stop, status))
+    assert [(d.stop_sequence, d.departed_after, d.departed_by) for d in seen] == [
+        (2, local(2026, 11, 6, 20, 45), local(2026, 11, 6, 20, 47))]
+
+
+def test_bus_that_goes_back_to_the_first_stop_after_the_layover_is_not_a_departure(index):
+    obs = DepartureObserver({"0:1117"})
+    seen = []
+    for (h, m), stop, status in [((20, 45), "0:1117", STOPPED_AT), ((20, 47), "0:1112", IN_TRANSIT_TO),
+                                 ((20, 49), "0:900", IN_TRANSIT_TO), ((20, 59), "0:900", STOPPED_AT),
+                                 ((21, 3), "0:1117", STOPPED_AT), ((21, 4), "0:1112", IN_TRANSIT_TO)]:
+        seen += obs.update(index, positions("T_LAYOVER", "V1", local(2026, 11, 6, h, m), stop, status))
+    assert [(d.stop_sequence, d.departed_after, d.departed_by) for d in seen] == [
+        (2, local(2026, 11, 6, 21, 3), local(2026, 11, 6, 21, 4))]

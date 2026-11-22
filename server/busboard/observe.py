@@ -13,6 +13,12 @@ stops on its way to the first one (2026-11-09: seq 3 and 4 fifteen minutes befor
 then back to seq 1), and a bus can jump from the first stop to near the last within a report
 or two, when it was really somewhere else. Recording those would pass a false "left at" to scoring
 and drift learning, and the real departure would be lost.
+
+The exception is a trip with a scheduled layover just after its start (static_gtfs.LAYOVER_*): the bus
+drives through the stops before it as soon as it finishes its previous trip, often well before the
+trip's start, and waits at the layover. Those passes are real. They are recorded once the bus is still
+at or past the layover stop when the trip starts (so not a bus that went back to the first stop).
+Until 2026-11-18 such a bus was recorded leaving 3 min before the trip start instead (up to 15 min late).
 """
 
 from __future__ import annotations
@@ -21,7 +27,7 @@ import bisect
 from dataclasses import dataclass, field
 
 from .realtime import VehicleRT
-from .static_gtfs import StaticIndex
+from .static_gtfs import StaticIndex, layover_before
 
 STOPPED_AT = 1
 # Trips really do start a little early, but not more than this (2026-11-07..09: 3-minute-early starts are rare)
@@ -77,6 +83,8 @@ class DepartureObserver:
     _last_ts: dict[str, int] = field(default_factory=dict)  # trip_id -> last report timestamp processed
     _before: dict[tuple[str, int], int] = field(default_factory=dict)  # (trip, seq) -> last report not yet past
     _seen_at: set[tuple[str, int]] = field(default_factory=set)
+    # trip_id -> when a bus not yet due to start was first seen at (or heading to) its early layover stop
+    _at_layover: dict[str, int] = field(default_factory=dict)
     _done: set[tuple[str, int]] = field(default_factory=set)
     _index_version: str | None = None
     _watched: dict[str, list[tuple[int, str]]] = field(default_factory=dict)  # trip -> [(seq, stop_id)]
@@ -100,12 +108,17 @@ class DepartureObserver:
                 continue  # not a trip we watch, or nothing new from this bus
             self._last_ts[trip_id] = v.timestamp
             start = index.nearest_origin_sched(index.trips[trip_id], v.timestamp) if trip_id in index.trips else None
+            seqs = index.sequences_of_stop(trip_id, v.stop_id)
             if start is not None and v.timestamp < start - PRE_TRIP_TOLERANCE_S:
+                layover = index.layovers.get(trip_id)
+                if layover is not None and layover in seqs:
+                    self._at_layover.setdefault(trip_id, v.timestamp)
+                    continue
+                self._at_layover.pop(trip_id, None)  # (back) before the layover
                 for seq, _ in visits:  # on its way to the first stop: every stop is still ahead of it
                     if (trip_id, seq) not in self._done:
                         self._before[(trip_id, seq)] = v.timestamp
                 continue
-            seqs = index.sequences_of_stop(trip_id, v.stop_id)
             prev = self._position.get(trip_id)
             later = [q for q in seqs if prev is None or q >= prev]
             if not later:
@@ -114,12 +127,15 @@ class DepartureObserver:
             self._position[trip_id] = pos
             jumped = prev is not None and prev_ts is not None and _implausible_move(index, trip_id, prev, pos,
                                                                                     v.timestamp - prev_ts)
+            reached_layover = self._at_layover.pop(trip_id, None)
             for seq, stop_id in visits:
                 key = (trip_id, seq)
                 if key in self._done:
                     continue
                 if seq < pos:
-                    if not jumped:
+                    if reached_layover is not None and layover_before(index, trip_id, seq):
+                        out.append(self._departure(index, trip_id, seq, stop_id, v, departed_by=reached_layover))
+                    elif not jumped:
                         out.append(self._departure(index, trip_id, seq, stop_id, v))
                     self._done.add(key)
                 else:
@@ -128,20 +144,24 @@ class DepartureObserver:
                         self._seen_at.add(key)
         return [d for d in out if d is not None]
 
-    def _departure(self, index, trip_id, seq, stop_id, v: VehicleRT) -> ObservedDeparture | None:
+    def _departure(self, index, trip_id, seq, stop_id, v: VehicleRT,
+                   departed_by: int | None = None) -> ObservedDeparture | None:
+        departed_by = v.timestamp if departed_by is None else departed_by
         key = (trip_id, seq)
         after = self._before.pop(key, None)
         seen = key in self._seen_at
         self._seen_at.discard(key)
         # Which day's run: the scheduled visit closest to when the bus left
         best = None
-        for sv in index.scheduled_between(stop_id, v.timestamp - 4 * 3600, v.timestamp + 3600):
+        for sv in index.scheduled_between(stop_id, departed_by - 4 * 3600, departed_by + 3600):
             if sv.trip.trip_id == trip_id and sv.visit.stop_sequence == seq:
-                if best is None or abs(sv.sched - v.timestamp) < abs(best.sched - v.timestamp):
+                if best is None or abs(sv.sched - departed_by) < abs(best.sched - departed_by):
                     best = sv
         if best is None:
             return None
-        return ObservedDeparture(best.service_date, trip_id, stop_id, seq, best.sched, after, v.timestamp,
+        if after is not None and after >= departed_by:
+            after = None  # its last report before the stop came after it was seen beyond it: no lower bound
+        return ObservedDeparture(best.service_date, trip_id, stop_id, seq, best.sched, after, departed_by,
                                  v.vehicle_id, seen)
 
     def forget_older_than(self, cutoff_ts: int) -> None:
@@ -153,3 +173,5 @@ class DepartureObserver:
         self._before = {k: ts for k, ts in self._before.items() if k[0] not in stale}
         self._seen_at = {k for k in self._seen_at if k[0] not in stale}
         self._done = {k for k in self._done if k[0] not in stale}
+        for t in stale:
+            self._at_layover.pop(t, None)

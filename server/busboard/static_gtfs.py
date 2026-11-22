@@ -115,6 +115,7 @@ class StaticIndex:
         trip_schedules: dict[str, tuple[array, array, array]] | None = None,
         stop_id_list: list[str] | None = None,
         timepoints: dict[str, frozenset[int]] | None = None,
+        layovers: dict[str, int] | None = None,
     ):
         self.tz = tz
         self.stop_ids_by_code = stop_ids_by_code
@@ -130,6 +131,8 @@ class StaticIndex:
         self.trip_schedules = trip_schedules or {}
         self.stop_id_list = stop_id_list or []
         self.timepoints = timepoints or {}  # trip_id -> stop_sequences where buses wait for the schedule
+        # trip_id -> stop_sequence of a scheduled layover just after the trip starts (see LAYOVER_*)
+        self.layovers = layovers or {}
         self._stop_index = {sid: i for i, sid in enumerate(self.stop_id_list)}
         # block_id -> trips on it, in order of their first departure (all service days mixed)
         self.trips_by_block: dict[str, list[Trip]] = {}
@@ -220,6 +223,22 @@ class StaticIndex:
         return tidy_headsign(self.stop_names.get(stop_id, stop_id))
 
 
+# A stop where the schedule has the bus arriving this much before it departs is a layover...
+LAYOVER_MIN_DWELL_S = 120
+# ...and when it comes this soon after the trip starts, the bus doesn't wait at the first stop: it drives
+# straight from the end of its previous trip through the stops before the layover and waits there.
+# GP Metro routes 2 and 5 start at Forest Ave + Congress St and lay over at Metro Pulse two stops later
+# (2026-11-16..18: buses passed Congress St + Center St up to 15 min before its scheduled time).
+LAYOVER_MAX_FROM_START_S = 600
+
+
+def layover_before(index: "StaticIndex", trip_id: str, stop_sequence: int) -> int | None:
+    """The trip's early layover stop_sequence, if stop_sequence comes before it (and so is passed
+    whenever the bus arrives, not at its scheduled time)."""
+    lay = index.layovers.get(trip_id)
+    return lay if lay is not None and stop_sequence < lay else None
+
+
 def _rows(zf: zipfile.ZipFile, name: str):
     try:
         with zf.open(name) as f:
@@ -264,6 +283,7 @@ def build_index(zip_bytes: bytes, stop_codes: list[str], version: str = "") -> S
     last: dict[str, tuple[int, str]] = {}  # trip -> (seq, stop_id)
     stop_secs: dict[str, list[tuple[int, int, int]]] = {}  # trip -> [(seq, departure_secs, stop index)]
     timepoints: dict[str, set[int]] = {}
+    dwells: dict[str, list[tuple[int, int, int]]] = {}  # trip -> [(seq, arrival_secs, departure_secs)] with a dwell
     for r in _rows(zf, "stop_times.txt"):
         trip_id, stop_id = r["trip_id"], r["stop_id"]
         seq = int(r["stop_sequence"])
@@ -276,6 +296,9 @@ def build_index(zip_bytes: bytes, stop_codes: list[str], version: str = "") -> S
         if dep:
             stop_secs.setdefault(trip_id, []).append(
                 (seq, parse_gtfs_time(dep), stop_index.setdefault(stop_id, len(stop_index))))
+        arr = r.get("arrival_time") or ""
+        if dep and arr and parse_gtfs_time(dep) - parse_gtfs_time(arr) >= LAYOVER_MIN_DWELL_S:
+            dwells.setdefault(trip_id, []).append((seq, parse_gtfs_time(arr), parse_gtfs_time(dep)))
         if dep and (trip_id not in first or seq < first[trip_id][0]):
             first[trip_id] = (seq, parse_gtfs_time(dep))
         if trip_id not in last or seq > last[trip_id][0]:
@@ -305,6 +328,13 @@ def build_index(zip_bytes: bytes, stop_codes: list[str], version: str = "") -> S
         )
     for stop_id in visits:
         visits[stop_id] = [v for v in visits[stop_id] if v.trip_id in trips]
+    layovers = {}
+    for tid, ds in dwells.items():
+        t = trips.get(tid)
+        later = sorted(d for d in ds if t and d[0] > t.origin_stop_sequence)
+        if later and later[0][1] - t.origin_departure_secs <= LAYOVER_MAX_FROM_START_S:
+            layovers[tid] = later[0][0]
+    del dwells
     trip_schedules = {}
     for tid, pairs in stop_secs.items():
         if tid in trips:
@@ -348,6 +378,7 @@ def build_index(zip_bytes: bytes, stop_codes: list[str], version: str = "") -> S
         trip_schedules=trip_schedules,
         stop_id_list=list(stop_index),
         timepoints={t: frozenset(q) for t, q in timepoints.items() if t in trips},
+        layovers=layovers,
     )
 
 

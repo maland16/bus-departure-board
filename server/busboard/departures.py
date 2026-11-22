@@ -29,6 +29,12 @@ Then:
 - A trip that hasn't started can't be early anywhere. Buses are assigned to trips before they start
   and report stops on the way to the first one, and the feed extrapolates from those (seen: 22 min
   early), when in fact they start on time.
+- Stops before a trip's early layover (static_gtfs.LAYOVER_*): some drivers wait at the first stop until
+  it's time, others drive straight on from the end of the previous trip and wait at the layover, passing
+  the stops before it up to 15 min early (2026-11-16..18, routes 2 and 5 at Congress St + Center St).
+  So when the trip's bus is at such a stop before the trip starts, it's leaving now (src=1, not held),
+  and once it's between the stop and the layover, the departure is dropped. Estimating the drive-through
+  from the previous trip's end was tried and was worse 10-60 min ahead: often the bus waits after all.
 - A trip with no bus yet has its lateness capped (MAX_UNASSIGNED_DELAY_S): it's inherited from the
   bus's previous trips, and the feed lets it run away when that bus stops somewhere for a while
   while still reporting (2026-11-09: route 1 predicted 105 min late, then left 4 min late).
@@ -39,9 +45,10 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 
 from .realtime import RealtimeSnapshot
-from .static_gtfs import StaticIndex
+from .static_gtfs import StaticIndex, layover_before
 
 SRC_SCHEDULE, SRC_ORIGIN, SRC_STOP = 0, 1, 2
+STOPPED_AT = 1  # GTFS-RT VehicleStopStatus
 
 # How late a bus can be and still be matched to its scheduled visit
 MAX_LATENESS_S = 3 * 3600
@@ -128,6 +135,12 @@ def compute_departures(
         base = sv.sched - sv.visit.departure_secs  # the service day's base, as epoch
         started = now >= base + trip.origin_departure_secs
         vehicle = realtime.vehicles_by_trip.get(trip.trip_id)
+        fresh_vehicle = vehicle if vehicle is not None and now - vehicle.timestamp <= stale_vehicle_s else None
+        layover = layover_before(index, trip.trip_id, sv.visit.stop_sequence)
+        if layover is not None and fresh_vehicle is not None and fresh_vehicle.stop_id and any(
+                sv.visit.stop_sequence < q <= layover
+                for q in index.sequences_of_stop(trip.trip_id, fresh_vehicle.stop_id)):
+            continue  # on its way to (or waiting at) the layover: it has been through this stop
         if trt:
             o = trt.stop_times.get(trip.origin_stop_sequence)
             origin_sched = index.origin_sched(trip, sv.service_date)
@@ -152,7 +165,15 @@ def compute_departures(
                         est = min(est, sv.sched + MAX_UNASSIGNED_DELAY_S)
 
         block_delay = None
-        if block_layover_s is not None and src != SRC_STOP:
+        # Its bus is stopped here already, on the way to the layover: it's leaving now, whatever the schedule
+        # says. (Not "heading to" this stop: a bus looping back to the first stop reports that from there.)
+        drive_through = (layover is not None and not started and fresh_vehicle is not None
+                         and fresh_vehicle.status == STOPPED_AT
+                         and sv.visit.stop_sequence in index.sequences_of_stop(trip.trip_id, fresh_vehicle.stop_id))
+        if drive_through:
+            est, src, wait, ref_seq = min(est, max(fresh_vehicle.timestamp, now - past_grace_s)), SRC_ORIGIN, 0, \
+                sv.visit.stop_sequence
+        if block_layover_s is not None and src != SRC_STOP and not drive_through:
             block_delay = _block_delay(index, realtime, trip, sv, now, stale_vehicle_s, block_layover_s)
             if block_delay is not None and sv.sched + block_delay > est:
                 est, src = sv.sched + block_delay, SRC_ORIGIN
@@ -171,7 +192,7 @@ def compute_departures(
                 ref_seq, delay = pos
                 est, src, from_vehicle = sv.sched + delay, SRC_ORIGIN, True
 
-        held = sv.visit.timepoint and not sv.ends_here and est < sv.sched
+        held = sv.visit.timepoint and not sv.ends_here and est < sv.sched and not drive_through
         if held:
             est = sv.sched
 

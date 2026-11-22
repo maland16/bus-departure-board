@@ -34,6 +34,9 @@ TRIPS = {
     "T_ENDS": ("4", "", [("0:1112", 1, "20:00:00"), ("0:1117", 2, "20:10:00")]),
     "T_NIGHT": ("4", "FORT RD & SMCC", [("0:1112", 1, "24:25:00"), ("0:1117", 2, "24:30:00"), ("0:900", 3, "24:45:00")]),
     "T_BLOCKMATE": ("4", "FALMOUTH SHAW'S", [("0:1112", 1, "18:40:00"), ("0:1117", 2, "18:45:00"), ("0:900", 3, "19:00:00")]),
+    # Like GP Metro routes 2 and 5: starts a stop before ours and lays over two stops in (5th field = arrival)
+    "T_LAYOVER": ("5", "", [("0:900", 1, "21:00:00"), ("0:1117", 2, "21:03:00", "0"),
+                            ("0:1112", 3, "21:10:00", "1", "21:05:00"), ("0:900", 4, "21:20:00")]),
 }
 BLOCKS = {"T_STOP": "B1", "T_BLOCKMATE": "B1"}
 
@@ -49,12 +52,13 @@ def make_zip(service_dates=("20261101", "20261106", "20261107")) -> bytes:
             "0:900,900,Prides Church,0,\n"
         ),
         "routes.txt": "route_id,route_short_name,route_long_name,route_type,route_color\n"
-                      "2,2,Forest Avenue - Riverton,3,FFC000\n4,4,Westbrook - Brighton Ave,3,92D050\n",
+                      "2,2,Forest Avenue - Riverton,3,FFC000\n4,4,Westbrook - Brighton Ave,3,92D050\n"
+                      "5,5,Maine Mall,3,0070C0\n",
         "trips.txt": "route_id,service_id,trip_id,trip_headsign,direction_id,block_id\n" + "".join(
             f"{r},SD,{t},{h},0,{BLOCKS.get(t, t)}\n" for t, (r, h, _) in TRIPS.items()
         ),
         "stop_times.txt": "trip_id,arrival_time,departure_time,stop_id,stop_sequence,timepoint\n" + "".join(
-            f"{t},{st[2]},{st[2]},{st[0]},{st[1]},{st[3] if len(st) > 3 else ''}\n"
+            f"{t},{st[4] if len(st) > 4 else st[2]},{st[2]},{st[0]},{st[1]},{st[3] if len(st) > 3 else ''}\n"
             for t, (_, _, sts) in TRIPS.items() for st in sts
         ),
         "calendar.txt": "service_id,monday,tuesday,wednesday,thursday,friday,saturday,sunday,start_date,end_date\n",

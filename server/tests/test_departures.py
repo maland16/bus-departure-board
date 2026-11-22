@@ -191,3 +191,31 @@ def test_estimate_from_bus_position_when_trip_missing_from_trip_updates(index):
     _, v = parse_vehicle_positions(vehicle_positions({"T_STOP": ("2645", now - 3600, "0:1112", IN_TRANSIT_TO)}))
     d = run(index, RealtimeSnapshot(vehicles_by_trip=v), now=now)["T_STOP", 2]
     assert d.src == SRC_SCHEDULE and not d.from_vehicle
+
+
+LAYOVER_NOW = local(2026, 11, 6, 20, 50)  # T_LAYOVER starts at 21:00, ours at 21:03, layover at 21:05-21:10
+
+
+def test_early_layover_found_in_the_schedule(index):
+    assert index.layovers == {"T_LAYOVER": 3}
+
+
+def test_bus_stopped_here_on_its_way_to_the_layover_is_leaving_now(index):
+    snap = snapshot({"T_LAYOVER": {1: local(2026, 11, 6, 21, 0)}},
+                    positions={"T_LAYOVER": ("1921", LAYOVER_NOW - 20, "0:1117", STOPPED_AT)})
+    d = run(index, snap, now=LAYOVER_NOW)["T_LAYOVER", 2]
+    assert (d.est, d.src, d.held_at_timepoint) == (LAYOVER_NOW - 20, SRC_ORIGIN, False)
+
+
+def test_bus_past_the_stop_waiting_at_the_layover_is_dropped(index):
+    snap = snapshot({"T_LAYOVER": {1: local(2026, 11, 6, 21, 0)}},
+                    positions={"T_LAYOVER": ("1921", LAYOVER_NOW - 20, "0:1112", STOPPED_AT)})
+    assert ("T_LAYOVER", 2) not in run(index, snap, now=LAYOVER_NOW)
+
+
+def test_bus_heading_for_the_stop_from_the_first_one_keeps_the_schedule(index):
+    # Drivers often wait at the first stop until it's time; a bus there reports heading to the next one
+    snap = snapshot({"T_LAYOVER": {1: local(2026, 11, 6, 21, 0)}},
+                    positions={"T_LAYOVER": ("1921", LAYOVER_NOW - 20, "0:1117", IN_TRANSIT_TO)})
+    d = run(index, snap, now=LAYOVER_NOW)["T_LAYOVER", 2]
+    assert d.est == local(2026, 11, 6, 21, 3)
