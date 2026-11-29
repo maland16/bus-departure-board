@@ -223,7 +223,10 @@ static void buildScreen(Screen &s, uint32_t now, bool clockTimesOnly) {
           sizeof(s.footer));
 }
 
-static void drawScreen(const Screen &s) {
+// asOf ("as of 7:42 pm", when this refresh was drawn) is kept out of Screen so
+// it doesn't count toward the CRC: an otherwise unchanged screen still skips
+// the refresh, and the time left on the panel is when it last really refreshed
+static void drawScreen(const Screen &s, const char *asOf) {
   const int panelW = display.width();
   const int panelH = display.height();
   const int rowH = (panelH - HEADER_H - FOOTER_H) / BOARD_ROWS;
@@ -280,6 +283,7 @@ static void drawScreen(const Screen &s) {
   display.setFont(&FreeSans9pt7b);
   display.setCursor(MARGIN, panelH - 10);
   display.print(s.footer);
+  drawRightAligned(asOf, panelW - MARGIN, panelH - 10);
 }
 
 void drawBoard(bool clockTimesOnly) {
@@ -308,11 +312,15 @@ void drawBoard(bool clockTimesOnly) {
     return;
   }
 
+  char asOf[24] = "as of ";
+  formatClock(asOf + strlen(asOf), sizeof(asOf) - strlen(asOf), now);
+  Serial.printf("  (%s)\n", asOf);
+
   const uint32_t refreshStartMs = millis();
   display.setFullWindow();
   display.firstPage();
   do {
-    drawScreen(screen);
+    drawScreen(screen, asOf);
   } while (display.nextPage());
   wakeStats.refreshMs = millis() - refreshStartMs;
   if (reportResult) wakeStats.displayResult = DISPLAY_RESULT_REFRESHED;
