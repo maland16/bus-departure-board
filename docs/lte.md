@@ -25,15 +25,18 @@ and GNSS (unused). Nano SIM slot on the module.
 
 ## What a sync does
 
-1. `lteWake()`: try `AT` (the modem may be awake), then a short PWRKEY pulse (`LTE_PSM_WAKE_PULSE_MS`, wakes it from
-   PSM), then a 1.5 s pulse (power-on). A pulse over 1.2 s on a running modem would power it *off*, which is why the
-   short pulse comes first.
+1. `lteWake()`: try `AT` (the modem may be awake), then a 1 s PWRKEY pulse (`LTE_PSM_WAKE_PULSE_MS`, wakes it from
+   PSM; 300 ms was too short on the bench), then a 1.5 s pulse (power-on). A pulse over 1.2 s on a running modem would
+   power it *off*, which is why the shorter pulse comes first. The long pulse wakes a modem in PSM too; if the modem is
+   still registered afterwards it counts as a PSM wake, not a cold boot, so the configuration isn't rewritten
+   (re-sending the band/mode settings makes a registered modem search for the network again).
 2. `lteAttach()`: after a cold boot, write the configuration (below); wait for `+CEREG` 1/5 (60 s, or 180 s the first
    time ever, when the modem scans every band); `AT+CNACT=0,1` for the data connection unless it's still up.
 3. `lteReadDiagnostics()`: `AT+CSQ`, `AT+CPSI?`, `AT+CBC` into the telemetry.
 4. One `POST /v1/boards/<device>/sync` (plain HTTP, `X-Board-Token` header, JSON): the buffered wake-up records go up,
    the stop's departures and `ctl` (next sync interval, OTA request) come down. The clock is set from the response's
-   `now`. TCP is TinyGSM's SIM7080 client, HTTP framing is ArduinoHttpClient.
+   `now` (the time of the request). TCP is TinyGSM's SIM7080 client; the HTTP request is written by hand, headers and
+   body in one `AT+CASEND` where it fits (1 KB chunks).
 5. `lteSleep()`: in PSM mode nothing is sent; the modem drops into PSM by itself after the network releases the
    connection (T3324 = 2 s). At night, or in power-cycle mode, `AT+CPOWD=1`.
 
@@ -56,7 +59,7 @@ AT+CSCLK=0                               no UART sleep (there's no DTR to wake i
 
 ## Power modes
 
-- **PSM** (the default when the network grants it, `lte_psm=1` in telemetry): the modem stays registered and sleeps at
+- **PSM** (the default when the network grants it, as read from `AT+CPSMRDP`; `lte_psm=1` in telemetry): the modem stays registered and sleeps at
   a few µA between syncs; waking it and sending takes a couple of seconds. The periodic TAU timer (1 h) wakes it for
   a tracking-area update even when the board doesn't sync, which is why it's powered off for the night.
 - **Power cycle** (`lte_mode=1`, chosen automatically when PSM isn't granted, or after repeated failures): the modem
@@ -83,7 +86,17 @@ hours that's ~0.75 MB/day, ~20-25 MB/month. Hologram's pay-as-you-go rate makes 
 
 - First attach on a new SIM can take minutes (band scan). Watch the serial log; `LTE: registered (...)` is the
   milestone. Build with `LTE_AT_DEBUG` defined (in `lte-modem.h`) to see every AT exchange.
+- Build flags go on the command line, no source edit needed:
+  `arduino-cli compile src/departure-board --build-property "compiler.cpp.extra_flags=-DLTE_PSM_DEBUG"` (or
+  `-DLTE_AT_DEBUG`, or both separated by a space).
+- `LTE_PSM_DEBUG` answers "is it really in PSM?": after attaching it logs `+CPSMS?`, `+CPSMRDP` (requested vs
+  network-granted timers), `+CEDRXS?`/`+CEDRXRDP`, `+CSCLK?` and `+CSCON?`; after a sync it stays awake for up to
+  90 s before deep sleep printing the modem's URCs (`+CSCON: 0` = RRC released, `ENTER PSM`), then checks the modem has
+  stopped answering AT. It lengthens that wake-up and inflates `awake_ms`, so bench only. The registration log line
+  decodes the granted CEREG timers into seconds in every build.
 - Confirm PSM: `lte_psm` in telemetry, and that the second sync shows `lte_cold_boot=0` with a short `lte_wake_ms`.
-  If the short PWRKEY pulse doesn't wake it, lengthen `LTE_PSM_WAKE_PULSE_MS` (keep it under 1 s).
+  If the PSM wake-up pulse doesn't wake it, lengthen `LTE_PSM_WAKE_PULSE_MS` (keep it under 1.2 s).
+- Every attach checks `+CPSMS?` and turns PSM back on if it's off. On the first bench run it was off (`+CPSMS: 0` with
+  the factory timers) despite the cold-boot configuration, and the modem simply never slept.
 - A rise in `brownout_count` after the modem went in means the 3.3 V rail sags under TX bursts.
 - Activate the SIM in the Hologram dashboard first; an inactive SIM registers and then gets no data session (`SYNC_NO_PDP`, 4).

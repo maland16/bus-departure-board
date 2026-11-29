@@ -41,7 +41,7 @@ A Good Display GDEM075T41WT: a 7.5", 800x480 black/white e-paper panel rated for
 
 ### Arduino/ESP32 Libraries
 **GxEPD2** - E-Ink display driver  
-**TinyGSM** + **ArduinoHttpClient** - TCP/HTTP over the SIM7080G modem  
+**TinyGSM** - TCP over the SIM7080G modem (the HTTP request is written by hand in board-sync.cpp)  
 **ArduinoJson**  
 **ESP32Time**
 

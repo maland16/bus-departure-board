@@ -21,6 +21,13 @@
 // Build with -DLTE_AT_DEBUG (or uncomment) to echo every AT exchange on Serial
 // #define LTE_AT_DEBUG
 
+// Build with -DLTE_PSM_DEBUG to find out whether the modem really goes into PSM:
+// the PSM/eDRX settings and network grant are logged after attaching, and after
+// a sync the board stays awake (up to LTE_PSM_WATCH_MS, before deep sleep) logging
+// the modem's RRC (+CSCON) and "ENTER PSM" (+CPSMSTATUS) URCs. Bench use only.
+// #define LTE_PSM_DEBUG
+#define LTE_PSM_WATCH_MS (90000)
+
 // How the modem is left between syncs, decided from whether the network grants
 // PSM. Reported in telemetry.
 enum LteMode {

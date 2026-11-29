@@ -170,6 +170,16 @@ def test_sync_round_trip(app):
     assert DEVICE in html and "310410" in html and "3.31 V batt" in html
 
 
+def test_sync_now_is_request_time_not_payload_time(app, monkeypatch):
+    # The board sets its clock from "now": a payload computed a while back mustn't drag it behind
+    client = TestClient(app.app)
+    computed = int(app.time.time())
+    monkeypatch.setattr(app.time, "time", lambda: computed + 25)
+    r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([]), headers={"X-Board-Token": TOKEN})
+    assert r.json()["now"] == computed + 25
+    assert app._payloads["1117"]["now"] == computed  # the cached payload itself is untouched
+
+
 def test_sync_idle_interval_and_ota(app, monkeypatch):
     client = TestClient(app.app)
     now = int(app.time.time())

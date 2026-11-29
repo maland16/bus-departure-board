@@ -32,7 +32,7 @@ struct LteStats {
   uint16_t httpMs;        // TCP connect + request + response
   uint16_t totalMs;       // whole session incl. diagnostics and going back to sleep
   bool coldBoot;          // the modem had to be powered on (not just woken from PSM)
-  bool psm;               // the network granted PSM (Active-Time present in +CEREG: 4)
+  bool psm;               // PSM on in the modem and granted by the network (+CPSMRDP)
   int8_t rssi;            // dBm from +CSQ (0 = unknown)
   uint8_t ber;            // +CSQ bit error rate index (99 = unknown)
   int16_t rsrp;           // dBm from +CPSI? (0 = unknown)

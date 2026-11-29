@@ -1,6 +1,5 @@
 #include "board-sync.h"
 
-#include <ArduinoHttpClient.h>
 #include <ArduinoJson.h>
 #include <esp_task_wdt.h>
 
@@ -29,6 +28,14 @@
 #define HTTP_RESPONSE_TIMEOUT_MS (20000)
 #define REQUEST_BUFFER_BYTES (3072)
 #define RESPONSE_BUFFER_BYTES (2048)
+#define HTTP_HEADER_LINE_BYTES (128)
+// Each Client::write is one AT+CASEND, which the SIM7080 caps at 1460 bytes
+#define LTE_WRITE_CHUNK_BYTES (1024)
+
+// Transport errors reported as http_code (same values ArduinoHttpClient used)
+#define HTTP_ERROR_CONNECTION_FAILED (-1)
+#define HTTP_ERROR_TIMED_OUT (-3)
+#define HTTP_ERROR_INVALID_RESPONSE (-4)
 
 // While syncs keep failing, try less often (display wake-ups continue from
 // cached data): after SHORT every 15 min, after LONG every 30 min, and after
@@ -94,6 +101,48 @@ static size_t buildRequest(void) {
   return n;
 }
 
+static bool timedOut(uint32_t start) {
+  return millis() - start >= HTTP_RESPONSE_TIMEOUT_MS;
+}
+
+// Next byte of the response, or -1 on timeout or when the server closed with nothing left
+static int readByte(Client &client, uint32_t start) {
+  while (!timedOut(start)) {
+    const int c = client.read();
+    if (c >= 0) return c;
+    if (!client.connected() && !client.available()) return -1;
+    delay(5);
+  }
+  return -1;
+}
+
+// One response line without its CRLF (truncated to fit); false on timeout/close
+static bool readLine(Client &client, uint32_t start, char *line, size_t len) {
+  size_t n = 0;
+  for (;;) {
+    const int c = readByte(client, start);
+    if (c < 0) return false;
+    if (c == '\n') break;
+    if (c != '\r' && n < len - 1) line[n++] = (char)c;
+  }
+  line[n] = '\0';
+  return true;
+}
+
+static bool writeAll(Client &client, const char *data, size_t len) {
+  while (len > 0) {
+    const size_t chunk = min<size_t>(len, LTE_WRITE_CHUNK_BYTES);
+    if (client.write((const uint8_t *)data, chunk) != chunk) return false;
+    data += chunk;
+    len -= chunk;
+  }
+  return true;
+}
+
+// A plain HTTP/1.1 POST written by hand rather than with ArduinoHttpClient: that
+// library writes every header fragment separately (one AT+CASEND, ~200 ms, each)
+// and only recognises "Content-Length" in that exact case, while uvicorn sends it
+// lower-case, so it never saw the end of the body and waited out the timeout.
 static int postSync(size_t requestLen, size_t *responseLen) {
   Client &client = lteClient();
   *responseLen = 0;
@@ -106,41 +155,68 @@ static int postSync(size_t requestLen, size_t *responseLen) {
     }
   }
 
-  HttpClient http(client, BOARD_SERVER_HOST, BOARD_SERVER_PORT);
-  http.setHttpResponseTimeout(HTTP_RESPONSE_TIMEOUT_MS);
-  http.connectionKeepAlive(); // we close the socket ourselves; avoids a half-closed wait
-  http.beginRequest();
-  int err = http.post(BOARD_SERVER_PATH);
-  if (err != HTTP_SUCCESS) {
-    http.stop();
-    return err;
+  char head[320];
+  const int headLen = snprintf(head, sizeof(head),
+                               "POST %s HTTP/1.1\r\n"
+                               "Host: %s:%d\r\n"
+                               "Content-Type: application/json\r\n"
+                               "Content-Length: %u\r\n"
+                               "X-Board-Token: %s\r\n"
+                               "Connection: close\r\n"
+                               "\r\n",
+                               BOARD_SERVER_PATH, BOARD_SERVER_HOST, BOARD_SERVER_PORT, (unsigned)requestLen,
+                               BOARD_TOKEN);
+  // The headers and as much of the body as fits go in one write; the common
+  // small request is then a single AT+CASEND
+  static char out[sizeof(head) + LTE_WRITE_CHUNK_BYTES];
+  memcpy(out, head, headLen);
+  const size_t firstBody = min<size_t>(requestLen, LTE_WRITE_CHUNK_BYTES);
+  memcpy(out + headLen, requestBody, firstBody);
+  if (!writeAll(client, out, headLen + firstBody) ||
+      !writeAll(client, requestBody + firstBody, requestLen - firstBody)) {
+    client.stop();
+    return HTTP_ERROR_CONNECTION_FAILED;
   }
-  http.sendHeader("Content-Type", "application/json");
-  http.sendHeader("Content-Length", (int)requestLen);
-  http.sendHeader("X-Board-Token", BOARD_TOKEN);
-  http.beginBody();
-  http.write((const uint8_t *)requestBody, requestLen);
-  http.endRequest();
 
-  const int code = http.responseStatusCode();
-  if (code <= 0) {
-    http.stop();
-    return code;
-  }
-  http.skipResponseHeaders();
-  size_t n = 0;
   const uint32_t start = millis();
-  while (!http.endOfBodyReached() && millis() - start < HTTP_RESPONSE_TIMEOUT_MS && n < sizeof(responseBody) - 1) {
-    const int c = http.read();
-    if (c < 0) {
-      delay(5);
-      continue;
+  char line[HTTP_HEADER_LINE_BYTES];
+  // Status line: "HTTP/1.1 200 OK"
+  if (!readLine(client, start, line, sizeof(line))) {
+    client.stop();
+    return HTTP_ERROR_TIMED_OUT;
+  }
+  int code = 0;
+  if (sscanf(line, "HTTP/%*s %d", &code) != 1 || code <= 0) {
+    client.stop();
+    return HTTP_ERROR_INVALID_RESPONSE;
+  }
+  // Headers up to the blank line; only the body length matters
+  long contentLength = -1;
+  for (;;) {
+    if (!readLine(client, start, line, sizeof(line))) {
+      client.stop();
+      return HTTP_ERROR_TIMED_OUT;
     }
+    if (line[0] == '\0') break;
+    if (strncasecmp(line, "Content-Length:", 15) == 0) contentLength = atol(line + 15);
+  }
+
+  // Body: Content-Length bytes, or until the server closes (Connection: close)
+  size_t n = 0;
+  const size_t want = contentLength >= 0 ? min<size_t>(contentLength, sizeof(responseBody) - 1) : sizeof(responseBody) - 1;
+  while (n < want) {
+    const int c = readByte(client, start);
+    if (c < 0) break;
     responseBody[n++] = (char)c;
   }
   responseBody[n] = '\0';
   *responseLen = n;
-  http.stop();
+  client.stop();
+  // (A body bigger than the buffer is read up to the buffer and fails as bad JSON)
+  if (contentLength >= 0 && n < want) {
+    Serial.printf("Response body cut short: %u of %ld B\n", (unsigned)n, contentLength);
+    return HTTP_ERROR_TIMED_OUT;
+  }
   return code;
 }
 

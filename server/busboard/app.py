@@ -465,7 +465,9 @@ async def board_sync(device: str, request: Request):
         payload = {"v": 1, "now": now, "tz": 0, "live": False, "stop": stop, "name": "", "deps": [], "alerts": []}
     ctl = boards.control(device, payload, now)
     log.info("board %s synced: %d wake records, fw %s, next in %d s", device, len(rows), board.fw, ctl["sync_in"])
-    return JSONResponse({**payload, "ctl": ctl})
+    # The cached payload's "now" is when it was computed (up to a poll interval ago); the board sets its
+    # clock from this field, so it gets the time of the request
+    return JSONResponse({**payload, "now": now, "ctl": ctl})
 
 
 @app.get("/v1/boards/{device}/payload")
