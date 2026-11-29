@@ -79,7 +79,7 @@ booted at the next try (`lte_forced_resets`).
 
 ## Data use
 
-A sync is about 2 KB up (8 wake records at most) and 1 KB down, so ~3 KB with TCP overhead. At 6 min during service
+A sync is about 1.2 KB up (4 wake records; up to ~7 KB with 16 after failed syncs) and 1 KB down, so ~3 KB with TCP overhead. At 6 min during service
 hours that's ~0.75 MB/day, ~20-25 MB/month. Hologram's pay-as-you-go rate makes that a dollar or two a month.
 
 ## Bench notes

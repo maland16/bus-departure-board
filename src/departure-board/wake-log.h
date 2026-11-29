@@ -10,7 +10,9 @@
 // wake-up's numbers are kept here, in RTC memory, until the next sync carries
 // them up. Records are complete: they're written right before deep sleep, so
 // awake_ms is the whole wake-up including the sync itself.
-#define WAKE_LOG_SIZE (8)
+// A sync normally carries 4 records (360 s at a 90 s tick); 16 leaves room for
+// two failed syncs in a row before the oldest records are overwritten.
+#define WAKE_LOG_SIZE (16)
 
 struct WakeRecord {
   uint32_t t;             // epoch s when this wake-up booted, 0 = clock wasn't set yet
@@ -38,7 +40,8 @@ struct WakeRecord {
 };
 
 /**
- * @brief Snapshot this wake-up into the log. Call once, right before deep sleep.
+ * @brief Snapshot this wake-up into the log. Call once, right before deep sleep
+ * (or before the WiFi sync that precedes an OTA reboot, which wipes the log).
  */
 void recordWake(void);
 

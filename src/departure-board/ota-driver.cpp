@@ -13,6 +13,7 @@
 #include "credentials.h"
 #include "fw-version.h"
 #include "rtc-driver.h"
+#include "wake-log.h"
 #include "wake-stats.h"
 
 // Failed attempts (errors that count, see docs/ota.md) per window before giving up
@@ -497,7 +498,10 @@ void otaRun(void) {
   rec.st = OTA_STATE_DOWNLOADED;
   rec.err = OTA_ERR_NONE;
   save();
-  // Hand the server the wake records the reboot would wipe, and the news
+  // Hand the server the wake records the reboot would wipe, and the news. This
+  // wake-up never reaches deep sleep (where recordWake() normally runs), so
+  // record it now, or its OTA stats (WiFi, download time, KB) are lost with it.
+  recordWake();
   if (!syncOverWifi()) Serial.println("OTA: WiFi sync failed; rebooting anyway");
   wifiOff();
   Serial.printf("OTA: rebooting into %s\n", rec.ver);

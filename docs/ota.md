@@ -138,7 +138,8 @@ Each attempt:
 3. Stream the body into the inactive slot (`Update.h`), hashing it with SHA-256 as it arrives. Check the size and the
    hash before `Update.end()`; on a mismatch, `Update.abort()`. The task watchdog is fed throughout.
 4. Set state 6 and run a normal sync over WiFi (the same hand-written HTTP POST, on a `WiFiClient`). This uploads the
-   wake records the restart would otherwise wipe and tells the server the image is downloaded.
+   wake records the restart would otherwise wipe, including this wake-up's own (recorded first, since it never reaches
+   deep sleep) and tells the server the image is downloaded.
 5. Turn WiFi off and `ESP.restart()`.
 
 On a failure, the board records the error, adds one to `n` (where the error counts), and turns WiFi off. The

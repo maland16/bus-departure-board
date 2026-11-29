@@ -12,7 +12,7 @@
 
 ## Telemetry reference
 
-Every wake-up is recorded on the board (`src/departure-board/wake-log.cpp`, RTC memory, up to 8 records) and uploaded
+Every wake-up is recorded on the board (`src/departure-board/wake-log.cpp`, RTC memory, up to 16 records) and uploaded
 at the next LTE sync in the sync request (`board-sync.cpp`). The server (`server/busboard/boards.py`) stores each
 record in `busboard.db` (`telemetry` table) and, when `[grafana]` is enabled, forwards it to Grafana Cloud as the
 `diagnostics` measurement, tagged with `device` and `fw` (git short hash of the firmware, `-dirty` if built with

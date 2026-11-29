@@ -22,7 +22,9 @@
 #define HTTP_CONNECT_TIMEOUT_S (20)
 #define WIFI_CONNECT_TIMEOUT_MS (10000)
 #define HTTP_RESPONSE_TIMEOUT_MS (20000)
-#define REQUEST_BUFFER_BYTES (3072)
+// A full wake log (WAKE_LOG_SIZE records, ~165 B each, ~390 B with the lte
+// object) plus the top-level fields; it has to fit or the records are dropped
+#define REQUEST_BUFFER_BYTES (8192)
 #define RESPONSE_BUFFER_BYTES (2048)
 #define HTTP_HEADER_LINE_BYTES (128)
 // Each Client::write is one AT+CASEND, which the SIM7080 caps at 1460 bytes
@@ -63,9 +65,15 @@ bool isSyncDue(void) {
   return rtc.getEpoch() >= nextSyncEpoch;
 }
 
+// Counted from when this wake-up booted, not from now: the sync ends ~10-15 s
+// into the wake-up, and counting from there made every later wake-up boot a few
+// seconds short of it, so a 360 s sync_in synced every 5th 90 s wake-up (7.5
+// min) instead of every 4th. The interval in effect is intervalS rounded up to
+// whole wake-up ticks.
 static void scheduleNextSync(uint32_t intervalS) {
   if (!getRTCValid()) return;
-  nextSyncEpoch = rtc.getEpoch() + intervalS;
+  const uint32_t bootEpoch = rtc.getEpoch() - millis() / 1000;
+  nextSyncEpoch = bootEpoch + intervalS;
 }
 
 // withIdentity: include the modem's identity if it hasn't been sent since
