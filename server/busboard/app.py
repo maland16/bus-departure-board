@@ -371,7 +371,9 @@ def board_problems(now: float) -> list[str]:
     if GRAFANA and grafana.last_error:
         out.append(f"Telemetry isn't reaching Grafana: {grafana.last_error}")
     for name, b in boards.boards.items():
-        if b.cfg.stop and (b.cfg.stop not in cfg.stops):
+        if not b.cfg.stop:
+            out.append(f"Board {name} has no `stop` in config, so it gets no departures.")
+        elif b.cfg.stop not in cfg.stops:
             out.append(f"Board {name} is configured for stop {b.cfg.stop}, which isn't in `stops`.")
         if not dashboard.in_service_hours(now):
             continue
@@ -412,7 +414,8 @@ async def board_sync(device: str, request: Request):
     except BadSync as e:
         raise HTTPException(400, str(e))
     board.last_request_bytes = int(request.headers.get("content-length") or 0)
-    stop = board.cfg.stop or str(body.get("stop", ""))
+    # The stop is set here, in config, not on the board (older firmware also sent one; it's ignored)
+    stop = board.cfg.stop
     payload = _board_payload(stop, now)
     if payload is None:
         # Still answer: the telemetry is in, and the board keeps whatever departures it had

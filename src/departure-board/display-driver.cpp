@@ -1,6 +1,7 @@
 #include "display-driver.h"
 
 #include <ArduinoJson.h>
+#include <Preferences.h>
 #include <esp_rom_crc.h>
 
 #include <Fonts/FreeSans9pt7b.h>
@@ -57,8 +58,40 @@ uint32_t boardDataEpoch(void) {
   return board.now;
 }
 
+// The stop is configured on the server and arrives with every payload. The
+// last one is also kept in NVS, so it's known after a power loss or an OTA
+// reboot, before the first sync (for the unavailable screen's QR code).
+static char savedStop[sizeof(board.stop)] = "";
+static bool savedStopLoaded = false;
+
+static void loadSavedStop(void) {
+  if (savedStopLoaded) return;
+  Preferences prefs;
+  if (prefs.begin("board", true)) {
+    prefs.getString("stop", savedStop, sizeof(savedStop));
+    prefs.end();
+  }
+  savedStopLoaded = true;
+}
+
 void setBoardData(const BoardData &data) {
   board = data;
+  loadSavedStop();
+  if (board.stop[0] && strcmp(board.stop, savedStop) != 0) {
+    Preferences prefs;
+    if (prefs.begin("board", false)) {
+      prefs.putString("stop", board.stop);
+      prefs.end();
+    }
+    strlcpy(savedStop, board.stop, sizeof(savedStop));
+    Serial.printf("Stop is now %s (from the server)\n", board.stop);
+  }
+}
+
+const char *lastStopCode(void) {
+  if (board.stop[0]) return board.stop;
+  loadSavedStop();
+  return savedStop;
 }
 
 // ---------------------------------------------------------------------------

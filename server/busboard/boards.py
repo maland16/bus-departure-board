@@ -5,7 +5,6 @@ POST /v1/boards/<device>/sync, header X-Board-Token, JSON body from the firmware
   device   "departure-board-001"
   fw       firmware git hash
   hw       the hardware it was built for (the core's build.board, e.g. ADAFRUIT_FEATHER_ESP32S3_NOPSRAM)
-  stop     the stop it's configured for
   mode     0 = the modem sleeps in PSM between syncs, 1 = it's powered off
   modem    {fw, imei, iccid}  first sync after a power-on only
   ota      while an update is in progress: {ver, st, err, n} (OTA_STATES, OTA_ERRORS, failed attempts);
@@ -15,7 +14,8 @@ POST /v1/boards/<device>/sync, header X-Board-Token, JSON body from the firmware
            wake-ups that tried an OTA download)
   dropped  true when the records didn't fit and were thrown away
 
-The response is the stop's payload (payload.py) plus
+The board doesn't know its stop: the response is the payload (payload.py) for the stop configured for it in
+[boards.devices."<device>"], plus
   ctl.sync_in   seconds until the board should sync again
   ctl.ota       null, or {ver, hw, url, sha256, size, until} when config says the board should run other
                 firmware and its image is uploaded (see docs/ota.md and ota_offer())

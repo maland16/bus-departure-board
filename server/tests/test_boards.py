@@ -33,7 +33,7 @@ def wake(t, synced=False, **over):
 
 
 def sync_body(wakes, **over):
-    body = {"v": 1, "device": DEVICE, "fw": "abc1234", "stop": "1117", "mode": 0, "wakes": wakes}
+    body = {"v": 1, "device": DEVICE, "fw": "abc1234", "mode": 0, "wakes": wakes}
     body.update(over)
     return body
 
@@ -292,6 +292,19 @@ def test_sync_for_unknown_stop_still_takes_telemetry(app, monkeypatch):
     assert app.store.telemetry_counts_since(now - 10)[DEVICE]["wakes"] == 1
     assert any("stop 999" in p for p in app.problems(now))
 
+
+def test_stop_comes_from_config_only(app, monkeypatch):
+    client = TestClient(app.app)
+    now = int(app.time.time())
+    # Older firmware also sent the stop it was built for; config wins
+    r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([], stop="586"), headers={"X-Board-Token": TOKEN})
+    assert r.json()["stop"] == "1117" and r.json()["deps"]
+
+    board = app.boards.get(DEVICE)
+    monkeypatch.setattr(board, "cfg", board.cfg.__class__(device=DEVICE, token=TOKEN, stop=""))
+    r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([], stop="1117"), headers={"X-Board-Token": TOKEN})
+    assert r.status_code == 200 and r.json()["deps"] == []
+    assert any("has no `stop` in config" in p for p in app.problems(now))
 
 def test_board_silence_is_a_problem(app):
     now = app.time.time()

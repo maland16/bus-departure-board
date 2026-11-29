@@ -76,7 +76,6 @@ static size_t buildRequest(bool withIdentity) {
   doc["device"] = BOARD_DEVICE;
   doc["fw"] = FW_GIT_HASH;
   doc["hw"] = BOARD_HW;
-  doc["stop"] = CONFIGURED_STOP_ID;
   doc["mode"] = (int)lteGetMode();
   if (otaState() != OTA_STATE_NONE) otaToJson(doc["ota"].to<JsonObject>());
   if (withIdentity && !identitySent) {

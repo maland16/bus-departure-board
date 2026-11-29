@@ -25,8 +25,11 @@
 #define WAKE_UP_TIME_HOUR (4) // 4AM
 #define SLEEP_TIME_HOUR (12 + 11) // 11PM
 
-// The "unavailable" screen's QR code links here (UCOP has a page for every stop)
-#define STOP_PAGE_URL "https://transit.ucop.me/stops/" CONFIGURED_STOP_ID "/"
+// The "unavailable" screen's QR code links to UCOP's page for the stop (it has
+// one for every stop); before the board has ever synced it doesn't know its
+// stop, which is configured on the server, so it links to UCOP's home page
+#define STOP_PAGE_URL_PREFIX "https://transit.ucop.me/stops/"
+#define STOP_PAGE_URL_UNKNOWN "https://transit.ucop.me/"
 
 // How old the departures (from when the server made them) can get before we
 // stop showing them. Until then a failed sync just redraws the last ones.
@@ -78,6 +81,16 @@ void waitForSerialMonitor(void) {
 #else
   delay(1000); // Hardware CDC mode, just give the serial client time to connect
 #endif
+}
+
+const char *stopPageUrl(char *buf, size_t len) {
+  const char *stop = lastStopCode();
+  if (stop[0]) {
+    snprintf(buf, len, STOP_PAGE_URL_PREFIX "%s/", stop);
+  } else {
+    strlcpy(buf, STOP_PAGE_URL_UNKNOWN, len);
+  }
+  return buf;
 }
 
 // Sleep until the next 90 s tick, however long this wake-up took
@@ -161,7 +174,8 @@ void lowBatteryHelper(void) {
   if (lastDisplayedMode != DISPLAY_MODE_UNAVAILABLE) {
     Serial.println("Unavailable display not active; displaying unavailable image.");
 
-    showUnavailableImage(STOP_PAGE_URL, "Low battery");
+    char url[64];
+    showUnavailableImage(stopPageUrl(url, sizeof(url)), "Low battery");
     lastDisplayedMode = DISPLAY_MODE_UNAVAILABLE;
   } else {
     Serial.println("Low battery display already active");
@@ -213,7 +227,8 @@ void updateDisplay(void) {
 
     // Only update the display if we haven't already displayed the unavailable image
     if (lastDisplayedMode != DISPLAY_MODE_UNAVAILABLE) {
-      showUnavailableImage(STOP_PAGE_URL, "Data stale");
+      char url[64];
+      showUnavailableImage(stopPageUrl(url, sizeof(url)), "Data stale");
       lastDisplayedMode = DISPLAY_MODE_UNAVAILABLE;
     }
     return;

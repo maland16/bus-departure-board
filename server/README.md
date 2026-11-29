@@ -109,7 +109,8 @@ Each board syncs over LTE with `POST /v1/boards/<device>/sync` (header `X-Board-
   has nothing within `idle_lookahead_s`).
 - `ota`: `null`, or `{"ver","hw","url","sha256","size","until"}` when the board should run other firmware (below).
 
-Boards and their tokens are in `config.toml` (`[boards.devices]`). Telemetry rows go into `busboard.db` (`telemetry`)
+Boards, their tokens and their stops are in `config.toml` (`[boards.devices]`). The stop is only set there: a
+board learns it from each sync, so moving one is a config change and a deploy. Telemetry rows go into `busboard.db` (`telemetry`)
 and, with `[grafana] enabled`, are forwarded to Grafana Cloud from a background thread (field reference in
 [docs/dataSchema.md](../docs/dataSchema.md)). The dashboard's **Boards** section shows each board's last sync, power,
 LTE signal and firmware; `/health` has the same as JSON; `/v1/boards/<device>/payload` shows what a board would get.

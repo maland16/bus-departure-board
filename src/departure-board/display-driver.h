@@ -37,6 +37,12 @@ void showUnavailableImage(const char *url, const char *reason);
 void setBoardData(const BoardData &data);
 
 /**
+ * @brief The stop the server last sent departures for ("" before the first
+ * sync ever). The stop is configured on the server, not in the firmware.
+ */
+const char *lastStopCode(void);
+
+/**
  * @brief Whether there are departures to draw (from this or an earlier wake-up).
  */
 bool haveBoardData(void);

@@ -80,8 +80,9 @@ default_sync_interval_s = 360
 idle_sync_interval_s = 1800
 idle_lookahead_s = 7200
 
-# One table per board. The token must match BOARD_TOKEN in its credentials.h; the stop is
-# what it gets departures for. To update its firmware (docs/ota.md): upload the image with
+# One table per board. The token must match BOARD_TOKEN in its credentials.h. The stop is
+# what it shows: it's set only here (the board learns it from each sync), so moving a board
+# to another stop is a config change and a deploy, no reflash. To update its firmware (docs/ota.md): upload the image with
 # tools/release-firmware.sh, set fw to the version it printed and ota_until to when to stop
 # trying (a date-time with its UTC offset), and deploy. The board downloads it over WiFi.
 [boards.devices."departure-board-001"]

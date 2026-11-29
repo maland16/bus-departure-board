@@ -1,8 +1,9 @@
 #ifndef _CREDENTIALS_H_
 #define _CREDENTIALS_H_
 
+// The stop the board shows is set on the server ([boards.devices."<device>"]
+// stop in its config.toml), not here.
 #define SERIAL_NUMBER "001"
-#define CONFIGURED_STOP_ID "1117"
 inline constexpr char BOARD_DEVICE[] = "departure-board-" SERIAL_NUMBER;
 
 // The board server (server/ in this repo), reached over LTE with plain HTTP.
