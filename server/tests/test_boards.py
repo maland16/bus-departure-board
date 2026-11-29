@@ -154,7 +154,7 @@ def test_sync_round_trip(app):
     r = client.post(f"/v1/boards/{DEVICE}/sync", json=body, headers={"X-Board-Token": TOKEN})
     assert r.status_code == 200, r.text
     resp = r.json()
-    # The payload, as published...
+    # The payload, as served...
     assert resp["v"] == 1 and resp["stop"] == "1117" and resp["now"] == now
     assert resp["deps"][0]["r"] == "4" and resp["deps"][0]["t"] == local(2026, 11, 6, 18, 9)
     # ...plus control: a bus is due in 14 min, so the normal interval
@@ -197,14 +197,88 @@ def test_sync_idle_interval_and_ota(app, monkeypatch):
     assert client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([]),
                        headers={"X-Board-Token": TOKEN}).json()["ctl"]["sync_in"] == 1800
 
-    # OTA groundwork: config wants another version
+HW = "ADAFRUIT_FEATHER_ESP32S3_NOPSRAM"
+
+
+def upload_image(app, ver, data=b"\xe9firmware", hw=HW):
+    import hashlib
+    import json
+    d = app.cfg.data_dir / "firmware" / DEVICE
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"{ver}.bin").write_bytes(data)
+    (d / f"{ver}.json").write_text(json.dumps({"ver": ver, "hw": hw, "sha256": hashlib.sha256(data).hexdigest(),
+                                               "size": len(data), "built_at": 0, "profile": "feather_esp32s3"}))
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_ota_offer_download_and_outcome(app, monkeypatch):
+    client = TestClient(app.app)
+    now = int(app.time.time())
+    events = []
+    monkeypatch.setattr(app.events, "write", lambda event, **f: events.append((event, f)))
     board = app.boards.get(DEVICE)
     monkeypatch.setattr(board, "cfg", board.cfg.__class__(device=DEVICE, token=TOKEN, stop="1117", fw="def5678",
-                                                         firmware_url="http://x/fw.bin"))
-    r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([]), headers={"X-Board-Token": TOKEN})
-    assert r.json()["ctl"]["ota"] == {"ver": "def5678", "url": "http://x/fw.bin"}
-    r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([], fw="def5678"), headers={"X-Board-Token": TOKEN})
-    assert r.json()["ctl"]["ota"] is None
+                                                         ota_until=now + 3600))
+
+    def sync(**over):
+        r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([], **{"hw": HW, **over}), headers={"X-Board-Token": TOKEN})
+        assert r.status_code == 200
+        return r.json()["ctl"]["ota"]
+
+    # Wanted, but nothing uploaded yet
+    assert sync() is None
+    assert any("isn't uploaded" in p for p in app.problems(now))
+
+    sha = upload_image(app, "def5678")
+    assert sync(hw=None) is None and "doesn't report its hardware" in board.ota_blocked  # pre-OTA firmware
+    assert sync(hw="ESP32S3_POWERFEATHER_V2") is None and "built for " + HW in board.ota_blocked
+    assert sync() == {"ver": "def5678", "hw": HW, "url": f"/v1/boards/{DEVICE}/firmware/def5678.bin",
+                      "sha256": sha, "size": 9, "until": now + 3600}
+    assert not [p for p in app.problems(now) if "firmware" in p]
+    # The window closing shows up without waiting for a sync
+    assert any("ota_until has passed" in p for p in app.problems(now + 3600))
+
+    # The download: token-checked, only uploaded versions
+    url = f"/v1/boards/{DEVICE}/firmware/def5678.bin"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers={"X-Board-Token": "nope"}).status_code == 401
+    assert client.get(f"/v1/boards/{DEVICE}/firmware/abc0000.bin", headers={"X-Board-Token": TOKEN}).status_code == 404
+    assert client.get(f"/v1/boards/{DEVICE}/firmware/..%2Fx.bin", headers={"X-Board-Token": TOKEN}).status_code == 404
+    r = client.get(url, headers={"X-Board-Token": TOKEN})
+    assert r.status_code == 200 and r.content == b"\xe9firmware"
+    assert ("ota_download", {"device": DEVICE, "ver": "def5678", "client": "testclient"}) in events
+
+    # A half-copied image (size doesn't match its .json) isn't offered
+    (app.cfg.data_dir / "firmware" / DEVICE / "def5678.bin").write_bytes(b"\xe9fi")
+    assert sync() is None
+    upload_image(app, "def5678")
+
+    # The board reports progress; old firmware sent just the version
+    sync(ota="def5678")
+    assert board.ota == {"ver": "def5678", "st": 1, "err": 0, "n": 0}
+    sync(ota={"ver": "def5678", "st": 1, "err": 6, "n": 1})
+    assert events[-1][0] == "board_ota" and events[-1][1]["error"] == "sha256 mismatch"
+    assert app.dashboard.render(app).count("sha256 mismatch") == 1
+
+    # Rolled back: a problem, but the offer stands (the board ignores it for that version)
+    assert sync(ota={"ver": "def5678", "st": 5, "err": 10, "n": 0}) is not None
+    assert any("rolled back from firmware def5678: new image couldn't sync" in p for p in app.problems(now))
+
+    # Applied
+    assert sync(fw="def5678") is None
+    assert ("ota_applied", {"device": DEVICE, "fw": "def5678", "previous": "abc1234"}) in events
+    assert not [p for p in app.problems(now) if "firmware" in p]
+
+
+def test_ota_until_needs_an_offset(tmp_path):
+    cfg = tmp_path / "config.toml"
+    text = EXAMPLE_CONFIG.read_text().replace("# ota_until = 2026-12-06T18:00:00-05:00",
+                                              "ota_until = 2026-12-06T18:00:00-05:00")
+    cfg.write_text(text)
+    assert load_config(cfg).boards[DEVICE].ota_until == 1796598000
+    cfg.write_text(text.replace("ota_until = 2026-12-06T18:00:00-05:00", "ota_until = 2026-12-06T18:00:00"))
+    with pytest.raises(ValueError, match="UTC offset"):
+        load_config(cfg)
 
 
 def test_sync_for_unknown_stop_still_takes_telemetry(app, monkeypatch):

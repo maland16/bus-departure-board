@@ -40,7 +40,7 @@ The request uses short keys to keep the cellular payload small; the mapping is `
 | `brownout_count` | Brownout resets since power-on (`bc`) |
 | `reset_reason` | Why this boot happened (ESP-IDF `esp_reset_reason_t`: 1 power-on, 3 software, 4 panic, 5 interrupt WDT, 6 task WDT, 7 other WDT, 8 deep sleep wake, 9 brownout) (`rr`) |
 | `heap_min` | Lowest free heap this boot (bytes) (`hm`) |
-| `ota_state` | 0 none, 1 the server has requested another firmware version (see docs/ota.md) (`ot`) |
+| `ota_state` | 0 none, 1 requested, 2 downloading, 3 applied, 4 failed, 5 rolled back, 6 downloaded (see [ota.md](ota.md)) (`ot`) |
 | `t_from_board` | 1 when the point's timestamp is the board's clock, 0 when the server had to stamp it (clock not set yet) |
 
 LTE fields, on wake-ups that synced (the `lte` object in the request):
@@ -59,6 +59,14 @@ LTE fields, on wake-ups that synced (the `lte` object in the request):
 | `lte_bytes_tx`, `lte_bytes_rx` | Request and response sizes (`tx`, `rx`) |
 | `sync_failures_before` | Syncs in a row that failed before this one (`fb`) |
 | `lte_forced_resets` | Modem cold boots forced by repeated failures since power-on (`fr`) |
+
+OTA fields, on wake-ups that tried an OTA download over WiFi (the `oa` object, [ota.md](ota.md)):
+
+| Field | Meaning |
+| - | - |
+| `ota_err` | 0 downloaded and verified, else the `ota_err` code from ota.md (1 = no known WiFi in range) (`er`) |
+| `ota_wifi_ms`, `ota_wifi_rssi` | WiFi scan + join time, and the joined network's RSSI in dBm (0 = none found) (`wf`, `ws`) |
+| `ota_download_ms`, `ota_kb` | The image download, and how much of it arrived (`dm`, `kb`) |
 
 A second `network` measurement is written for wake-ups that synced, tagged with `operator`, `band` and `cell`, with
 `rssi`, `rsrp`, `rsrq`, `sinr`, `psm`, `cold_boot` and `total_ms` fields.

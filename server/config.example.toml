@@ -3,7 +3,7 @@
 
 # Stop codes as shown on the bus stop sign (GTFS stop_code, e.g. 1117 -> stop_id "0:1117").
 # Codes missing from the static feed are skipped (and shown as missing) until they appear.
-# Every stop gets a published payload, logged predictions and observed departures (from vehicle
+# Every stop gets a payload for the boards, logged predictions and observed departures (from vehicle
 # positions) for accuracy analysis.
 stops = ["1117", "1131", "1054", "372", "132", "175", "168", "118", "136", "113",
          "586", "585", "148", "147", "393"]
@@ -62,18 +62,6 @@ retention_days = 30
 archive_days = 30
 static_versions_kept = 60
 
-[publish]
-# Push each stop's JSON payload to a web host over SSH/rsync after every realtime poll,
-# for the boards to fetch.
-# See README.md, "Publishing for the boards", for the DreamHost setup.
-enabled = false
-# rsync destination; the path must end in /v1. e.g. "busboard_pub@<ssh host>:board.devinmalanaphy.com/v1"
-target = ""
-public_url = "https://board.devinmalanaphy.com/v1"
-ssh_key = "~/.ssh/busboard_publish"
-# How often to fetch the published index.json back, to check what the boards would actually get
-verify_interval_s = 600
-
 [grafana]
 # The boards' telemetry is forwarded here as Influx line protocol (Grafana Cloud's
 # /api/v1/push/influx/write with the instance's user id and an API token). Off: it's still
@@ -93,10 +81,11 @@ idle_sync_interval_s = 1800
 idle_lookahead_s = 7200
 
 # One table per board. The token must match BOARD_TOKEN in its credentials.h; the stop is
-# what it gets departures for. fw/firmware_url are groundwork for OTA updates: when fw is set
-# and differs from what the board reports, the response carries ctl.ota (see docs/ota.md).
+# what it gets departures for. To update its firmware (docs/ota.md): upload the image with
+# tools/release-firmware.sh, set fw to the version it printed and ota_until to when to stop
+# trying (a date-time with its UTC offset), and deploy. The board downloads it over WiFi.
 [boards.devices."departure-board-001"]
 token = "change-me"
 stop = "1117"
 fw = ""
-firmware_url = ""
+# ota_until = 2026-12-06T18:00:00-05:00

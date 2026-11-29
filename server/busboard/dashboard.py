@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from .boards import DISPLAY_RESULTS, OTA_STATES, SYNC_RESULTS
+from .boards import DISPLAY_RESULTS, OTA_ERRORS, OTA_STATES, SYNC_RESULTS
 
 STATS_TTL_S = 60
 EVENTS_SHOWN = 25
@@ -170,8 +170,14 @@ def _board_rows(a, st: dict, now: float) -> str:
         fw = _e(b["fw"] or "?")
         if b["wanted_fw"] and b["fw"] and b["fw"] != b["wanted_fw"]:
             fw += f' <span class="bad">→ {_e(b["wanted_fw"])}</span>'
-        if b["ota_pending"]:
-            fw += f' <span class="muted">(OTA {_e(OTA_STATES.get(1))}: {_e(b["ota_pending"])})</span>'
+        if b["ota"]:
+            o = b["ota"]
+            err = f', {OTA_ERRORS.get(o["err"], o["err"])}' if o["err"] else ""
+            tries = f', {o["n"]} failed' if o["n"] else ""
+            fw += (f' <span class="{"bad" if o["st"] in (4, 5) else "muted"}">'
+                   f'(OTA {_e(o["ver"])}: {_e(OTA_STATES.get(o["st"], o["st"]))}{_e(err)}{_e(tries)})</span>')
+        if b["hw"]:
+            fw += f'<br><span class="muted">{_e(b["hw"])}</span>'
         day = (f'{counts.get("wakes", 0)} wakes, {counts.get("syncs", 0)} syncs'
                + (f', <span class="bad">{counts["failed_syncs"]} failed</span>' if counts.get("failed_syncs") else "")
                + f', {counts.get("refreshes", 0)} refreshes') if counts else "–"
@@ -202,24 +208,6 @@ def render(a) -> str:
               if not problems else
               '<div class="banner warn"><b>Needs attention</b><ul>'
               + "".join(f"<li>{_e(p)}</li>" for p in problems) + "</ul></div>")
-
-    # Publishing
-    if a.PUBLISHING:
-        ps = a.publisher.status()
-        served = ("–" if ps["verify_age_s"] is None else
-                  _flag(ps["served_lag_s"] is not None and ps["served_lag_s"] <= a.SERVED_STALE_S,
-                        f'{ps["served_lag_s"]} s old' if ps["served_lag_s"] is not None else "check failed")
-                  + f' <span class="muted">(checked {_ago(ps["verify_age_s"])})</span>')
-        publishing = _dl([
-            ("Last push", _flag(ps["error"] is None and ps["last_ok_age_s"] is not None, _ago(ps["last_ok_age_s"]))
-             + (f' <span class="muted">({ps["last_push_ms"]} ms)</span>' if ps["last_push_ms"] is not None else "")),
-            ("Pushes since start", _e(ps["pushes"])),
-            ("Web host serves data", served),
-            ("Last error", _e(ps["error"] or ps["verify_error"] or "none")),
-            ("Public URL", f'<a href="{_e(ps["public_url"])}/index.json">{_e(ps["public_url"])}</a>'),
-        ])
-    else:
-        publishing = '<p class="muted">Off (<code>[publish]</code> in config.toml). The boards sync here directly.</p>'
 
     # Telemetry forwarding
     if a.GRAFANA:
@@ -293,7 +281,7 @@ def render(a) -> str:
             f"<td>{_next_deps(p, int(now))}</td>"
             f'<td class="num">{srcs.count(2)}/{srcs.count(1)}/{srcs.count(0)}</td>'
             f'<td class="num">{counts["observed"]}</td><td>{acc_cell}</td><td>{drift_cell}</td></tr>')
-    stops = ('<div class="wrap"><table><thead><tr><th>Stop</th><th>Name</th><th>Next (published)</th>'
+    stops = ('<div class="wrap"><table><thead><tr><th>Stop</th><th>Name</th><th>Next (served)</th>'
              '<th title="rows in the payload: predicted for the stop / estimated / schedule only">Src 2/1/0</th>'
              '<th>Left, 24 h</th><th title="mean absolute error of logged predictions made 5-20 min before the '
              'observed departure, last 24 h">Error 5–20 min ahead</th><th>Drift correction</th></tr></thead>'
@@ -323,10 +311,9 @@ def render(a) -> str:
 <section><h2>Feeds</h2>{feeds}</section>
 <section><h2>Telemetry → Grafana</h2>{telemetry}</section>
 <section><h2>Logging</h2>{logging_}</section>
-<section><h2>Static publishing</h2>{publishing}</section>
 </div>
 <section><h2>Stops</h2>{stops}
-<p class="muted">Next: route and minutes as published (~ estimated from another stop, s schedule only).
+<p class="muted">Next: route and minutes as served to the boards (~ estimated from another stop, s schedule only).
 Drift: learned route/direction offsets at the stop (later than GP Metro predicts is +).</p></section>
 <section><h2>Recent events</h2>{events}</section>
 <footer class="muted"><a href="/health">/health</a> (JSON) · stop links show every computed field</footer>

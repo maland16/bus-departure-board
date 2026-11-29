@@ -1,9 +1,10 @@
+import datetime as dt
 import os
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
-DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.toml"  # not in git: holds the publish target
+DEFAULT_CONFIG = Path(__file__).resolve().parent.parent / "config.toml"  # not in git: holds the board tokens and Grafana credentials
 EXAMPLE_CONFIG = DEFAULT_CONFIG.with_name("config.example.toml")
 
 
@@ -13,8 +14,8 @@ class BoardConfig:
     device: str
     token: str
     stop: str
-    fw: str = ""            # OTA groundwork: the firmware the board should be running ("" = don't care)
-    firmware_url: str = ""  # ...and where it would fetch it from
+    fw: str = ""                 # the firmware the board should be running ("" = don't care), see docs/ota.md
+    ota_until: int | None = None  # epoch s: offer the update until then (None = don't offer it)
 
 
 @dataclass(frozen=True)
@@ -40,11 +41,6 @@ class Config:
     retention_days: int
     archive_days: int
     static_versions_kept: int
-    publish_enabled: bool
-    publish_target: str
-    publish_public_url: str
-    publish_ssh_key: Path
-    publish_verify_interval_s: int
     grafana_enabled: bool
     grafana_url: str
     grafana_user: str
@@ -57,13 +53,13 @@ class Config:
 
 
 def load_config(path: Path | None = None) -> Config:
-    """Unknown keys and sections (e.g. the old [ucop] and [minimap]) are ignored."""
+    """Unknown keys and sections (e.g. the old [ucop], [minimap] and [publish]) are ignored."""
     path = Path(path or os.environ.get("BUSBOARD_CONFIG", DEFAULT_CONFIG))
     if not path.exists() and path == DEFAULT_CONFIG:
         raise FileNotFoundError(f"{path} not found. Start from the template: cp {EXAMPLE_CONFIG.name} {path.name}")
     raw = tomllib.loads(path.read_text())
     feeds, deps = raw["feeds"], raw["departures"]
-    logs, pub = raw.get("logging", {}), raw.get("publish", {})
+    logs = raw.get("logging", {})
     grafana, boards = raw.get("grafana", {}), raw.get("boards", {})
     old_ucop = raw.get("ucop", {})  # settings that lived there before the UCOP comparison was removed
     data_dir = Path(raw.get("data_dir", "data"))
@@ -91,11 +87,6 @@ def load_config(path: Path | None = None) -> Config:
         retention_days=int(logs.get("retention_days", old_ucop.get("retention_days", 30))),
         archive_days=int(logs.get("archive_days", 30)),
         static_versions_kept=int(logs.get("static_versions_kept", 60)),
-        publish_enabled=bool(pub.get("enabled", False)),
-        publish_target=str(pub.get("target", "")).strip(),
-        publish_public_url=str(pub.get("public_url", "")).rstrip("/"),
-        publish_ssh_key=Path(str(pub.get("ssh_key", "~/.ssh/busboard_publish"))).expanduser(),
-        publish_verify_interval_s=int(pub.get("verify_interval_s", 600)),
         grafana_enabled=bool(grafana.get("enabled", False)),
         grafana_url=str(grafana.get("url", "")).strip(),
         grafana_user=str(grafana.get("user", "")),
@@ -106,7 +97,22 @@ def load_config(path: Path | None = None) -> Config:
         boards_idle_lookahead_s=int(boards.get("idle_lookahead_s", 7200)),
         boards={
             name: BoardConfig(device=name, token=str(b.get("token", "")), stop=str(b.get("stop", "")),
-                              fw=str(b.get("fw", "")), firmware_url=str(b.get("firmware_url", "")))
+                              fw=str(b.get("fw", "")), ota_until=_epoch(b.get("ota_until"), f"{name}.ota_until"))
             for name, b in boards.get("devices", {}).items()
         },
     )
+
+
+def _epoch(v, what: str) -> int | None:
+    """A TOML date-time with an offset (or epoch seconds) as epoch seconds."""
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        raise ValueError(f"{what}: expected a date-time like 2026-12-06T18:00:00-05:00")
+    if isinstance(v, int):
+        return v
+    if isinstance(v, dt.datetime):
+        if v.tzinfo is None:
+            raise ValueError(f"{what}: give the date-time with its UTC offset, e.g. 2026-12-06T18:00:00-05:00")
+        return int(v.timestamp())
+    raise ValueError(f"{what}: expected a date-time like 2026-12-06T18:00:00-05:00, got {v!r}")

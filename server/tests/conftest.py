@@ -13,7 +13,7 @@ from google.transit import gtfs_realtime_pb2 as rt
 from busboard.config import EXAMPLE_CONFIG
 from busboard.static_gtfs import build_index
 
-# Tests never read this machine's config.toml (it isn't in git, and holds the publish target)
+# Tests never read this machine's config.toml (it isn't in git, and holds the board tokens)
 os.environ["BUSBOARD_CONFIG"] = str(EXAMPLE_CONFIG)
 
 TZ = ZoneInfo("America/New_York")

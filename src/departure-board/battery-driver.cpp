@@ -9,10 +9,14 @@
 #define BATTERY_DIVIDER_BOTTOM_OHMS (100000.0f)
 
 #define BATTERY_CUTOFF_VOLTAGE (2.7f)
+// LiFePO4 sits around 3.2-3.3 V for most of its charge; below this it's in the
+// last ~15%, and a WiFi download (~150 mA for up to a minute) can wait for sun
+#define OTA_MIN_BATTERY_VOLTAGE (3.1f)
 
 // A0/A1 on the ESP32-S3 Feather are ADC2 pins, which can't be read reliably
-// while wifi is running. Sample once in initBatteryDriver() (before wifi comes
-// up) and serve these cached values from then on.
+// while WiFi is running (it only runs for a local OTA update). Sample once in
+// initBatteryDriver(), at the start of the wake, and serve these cached values
+// from then on.
 static float solarVoltage = 0.0f;
 static float batteryVoltage = 0.0f;
 
@@ -52,4 +56,8 @@ void printVoltages(void) {
 
 bool isBatteryBelowCutoffVoltage(void) {
   return getBatteryVoltage() < BATTERY_CUTOFF_VOLTAGE;
+}
+
+bool batteryOkForOta(void) {
+  return getBatteryVoltage() >= OTA_MIN_BATTERY_VOLTAGE;
 }

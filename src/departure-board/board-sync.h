@@ -17,6 +17,14 @@
 bool syncWithServer(bool powerOffModem);
 
 /**
+ * @brief The same exchange over WiFi, which must already be connected: used
+ * once, right before rebooting into an OTA image, to hand the server the wake
+ * records the reboot would wipe and report the download. Doesn't touch the
+ * modem or the sync schedule's failure counting. True on a usable response.
+ */
+bool syncOverWifi(void);
+
+/**
  * @brief Whether this wake-up should sync: no data or clock yet, the server's
  * next-sync time has passed, or the failure backoff allows another try.
  */

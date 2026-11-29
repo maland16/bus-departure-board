@@ -107,33 +107,44 @@ void setup() {
   esp_reset_reason_t r = esp_reset_reason();
   printResetReason(r);
   recordResetReason(r);
+  // A new OTA image's first boot has to sync over LTE before it may sleep, so
+  // it skips the low-battery and night-time sleeps below (docs/ota.md)
+  otaBoot();
 
   initDisplayDriver();
 
   // If battery voltage is too low, go to sleep and hope for sun
   initBatteryDriver();
   printVoltages();
-  if (isBatteryBelowCutoffVoltage()) {
+  if (isBatteryBelowCutoffVoltage() && !otaConfirming()) {
     lowBatteryHelper();
   }
 
   // The clock is set from each sync, so on a wake-up this is the time kept by
   // the RTC through deep sleep. If we have a good time and it's night, do a
   // last sync (telemetry) and sleep until morning.
-  if (getRTCValid() && isNightTime()) {
+  if (getRTCValid() && isNightTime() && !otaConfirming()) {
     nightTimeSleepHelper();
     // this^ call puts us to sleep for the night, so nothing below is reached
   }
 
   // Battery is good, and it's day time: sync if it's time, then display the upcoming busses!
-  if (isSyncDue()) {
-    syncWithServer(false);
-    otaRun();
+  const bool syncing = isSyncDue() || otaConfirming();
+  if (syncing) {
+    const bool fresh = syncWithServer(false);
+    otaConfirmAfterSync(fresh); // only acts on a new image's first boot; may roll back
   } else {
     Serial.println("No sync due; drawing from cached departures");
   }
 
   updateDisplay();
+
+  // An OTA download over WiFi, only once the screen is up to date and only on
+  // wake-ups that left the modem alone (LTE and WiFi bursts together on the
+  // 3.3 V rail risk a brownout)
+  if (!syncing) {
+    otaRun();
+  }
 
   deepSleepForSeconds(secondsUntilNextWake());
 }

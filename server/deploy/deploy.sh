@@ -7,7 +7,7 @@ set -euo pipefail
 TARGET="${1:-${BUSBOARD_HOST:-busbox@192.168.1.27}}"
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 # The config isn't in git (it holds the board tokens and Grafana credentials). Each host can have its own
-# (e.g. only one of them publishes to the web host); it lands on the host as config.toml.
+# (e.g. only one of them forwards to Grafana); it lands on the host as config.toml.
 CONFIG="${BUSBOARD_CONFIG:-$HERE/config.toml}"
 
 if [ ! -f "$CONFIG" ]; then

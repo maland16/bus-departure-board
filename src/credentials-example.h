@@ -15,8 +15,11 @@ inline constexpr char BOARD_DEVICE[] = "departure-board-" SERIAL_NUMBER;
 // Cellular APN for the SIM (Hologram: "hologram")
 #define LTE_APN "hologram"
 
-// WiFi is no longer used for departures or telemetry. These are kept for the
-// planned over-the-air updates, which will run over WiFi (see docs/ota.md).
+// Departures and telemetry go over LTE only. WiFi is used for one thing: a
+// firmware update over a local network (a known network at the stop or a phone
+// hotspot), started when the server's sync response asks for one (ctl.ota, see
+// docs/ota.md). The strongest of these in range is used. Comments inside the
+// list must be /* */ before the backslash: a // comment ends the macro.
 #define WIFI_CREDENTIALS(X) \
   X("your_ssid_here", "your_password_here") \
   X("your_secondary_ssid_here", "your_secondary_password_here")

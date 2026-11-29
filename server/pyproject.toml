@@ -1,7 +1,7 @@
 [project]
 name = "busboard"
 version = "0.1.0"
-description = "Publishes departures for the e-ink bus departure boards from GP Metro's GTFS feeds, and logs predictions vs actual departures"
+description = "Serves departures to the e-ink bus departure boards from GP Metro's GTFS feeds, and logs predictions vs actual departures"
 requires-python = ">=3.12"
 dependencies = [
     "fastapi>=0.115",

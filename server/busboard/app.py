@@ -1,4 +1,4 @@
-"""The server: keeps each stop's departures JSON published for the boards, and logs what it needs to
+"""The server: computes each stop's departures for the boards, and logs what it needs to
 improve the estimates (archived feeds, the predictions it served, observed departures).
 
 Run with:  uv run uvicorn busboard.app:app --host 0.0.0.0 --port 8080
@@ -8,10 +8,9 @@ busboard.db and on to Grafana, and they get the stop's departures back.
 
 Work, all off the request path:
   every realtime_poll_interval_s  fetch the realtime feeds, note departures seen in vehicle positions,
-                                  compute every stop's departures once, write and push the payloads
+                                  compute every stop's departures once into the payloads the boards get
                                   (and every log_interval_s, also log the predictions and archive the feeds)
   every static_check_interval_s   check for a new static feed
-  every verify_interval_s         fetch the published index.json back from the web host
   hourly                          prune old logs, measure disk use
 """
 
@@ -26,7 +25,7 @@ import sys
 import time
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from . import dashboard
 from .archive import EventLog, InputArchive
@@ -36,7 +35,6 @@ from .departures import Departure, board_departures, compute_departures
 from .drift import DriftModel
 from .observe import DepartureObserver
 from .payload import build_payload
-from .publish import Publisher
 from .realtime import RealtimeFeed, RealtimeSnapshot
 from .static_gtfs import StaticFeed, StaticIndex
 from .store import Store
@@ -46,14 +44,11 @@ log = logging.getLogger("busboard")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # otherwise every 30 s poll is logged
 
 HOUSEKEEPING_INTERVAL_S = 3600
-SERVED_STALE_S = 120  # the web host serving data older than this is a problem
 LOW_DISK_BYTES = 1 << 30
 
 cfg = load_config()
 static = StaticFeed(cfg.static_url, cfg.data_dir, cfg.stops)
 realtime = RealtimeFeed(cfg.trip_updates_url, cfg.vehicle_positions_url, cfg.realtime_hold_missing_s)
-publisher = Publisher(cfg.publish_target, cfg.publish_public_url, cfg.publish_ssh_key, cfg.data_dir)
-PUBLISHING = cfg.publish_enabled and bool(cfg.publish_target)
 drift = DriftModel(window_s=cfg.drift_window_s) if cfg.drift_correction else None
 store = Store(cfg.data_dir / "busboard.db")
 events = EventLog(cfg.data_dir)
@@ -72,10 +67,8 @@ _static_name: str | None = None  # archived file name of the static version behi
 _retired_trips: frozenset[str] = frozenset()
 _last_rt_error: str | None = None
 _match_dip_logged = False
-_last_publish_error: str | None = None
-_served_stale_logged = False
 _last_logged: int | None = None  # when predictions were last logged and the feeds archived
-_payloads: dict[str, dict] = {}  # stop code -> the payload last computed (and published)
+_payloads: dict[str, dict] = {}  # stop code -> the payload last computed
 cycle_status: dict = {"at": None, "took_ms": None, "error": None, "logged_rows": None}
 
 
@@ -266,7 +259,7 @@ def _archive_feeds(idx: StaticIndex, now: int):
 
 
 def _cycle():
-    """Fetch realtime data, then compute, publish and (every log_interval_s) log every stop's departures."""
+    """Fetch realtime data, then compute and (every log_interval_s) log every stop's departures."""
     global _payloads, _last_logged
     start = time.monotonic()
     error = None
@@ -300,38 +293,11 @@ def _cycle():
             _archive_feeds(idx, now)
             _last_logged = now
             cycle_status["logged_rows"] = logged
-        if PUBLISHING:
-            _publish(payloads, now)
     except Exception as e:
         error = f"{type(e).__name__}: {e}"
         raise
     finally:
         cycle_status.update(at=time.time(), took_ms=int((time.monotonic() - start) * 1000), error=error)
-
-
-def _publish(payloads: dict[str, dict], now: int):
-    global _last_publish_error
-    if not payloads:
-        return  # nothing to say yet; don't publish an empty index
-    publisher.write(payloads, now)
-    publisher.push()
-    if publisher.last_error != _last_publish_error:  # log changes, not every failed push
-        events.write("publish_error" if publisher.last_error else "publish_recovered",
-                     error=publisher.last_error, target=cfg.publish_target)
-        _last_publish_error = publisher.last_error
-
-
-def _verify_tick():
-    """Fetch what the boards would get back from the web host."""
-    global _served_stale_logged
-    if not publisher.last_ok:
-        return
-    lag = publisher.verify()
-    stale = lag is None or lag > SERVED_STALE_S
-    if stale and not _served_stale_logged:
-        events.write("publish_served_stale", served_lag_s=lag, error=publisher.verify_error,
-                     url=f"{cfg.publish_public_url}/index.json")
-    _served_stale_logged = stale
 
 
 def _housekeeping():
@@ -344,7 +310,7 @@ def _housekeeping():
 
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
-    events.write("startup", stops=cfg.stops, publishing=PUBLISHING)
+    events.write("startup", stops=cfg.stops)
     migrated = await asyncio.to_thread(store.migrate_legacy)
     if migrated:
         events.write("store_migrated", **migrated)
@@ -360,8 +326,6 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_every(cfg.static_check_interval_s, _static_tick, "static refresh",
                                    first_delay_s=cfg.static_check_interval_s)),
         asyncio.create_task(_every(HOUSEKEEPING_INTERVAL_S, _housekeeping, "housekeeping", first_delay_s=60)),
-        *([asyncio.create_task(_every(cfg.publish_verify_interval_s, _verify_tick, "publish verify",
-                                      first_delay_s=30))] if PUBLISHING else []),
     ]
     yield
     for t in tasks:
@@ -379,24 +343,13 @@ def problems(now: float | None = None) -> list[str]:
     out = []
     idx = static.index
     if idx is None:
-        out.append("The static schedule isn't loaded, so nothing is being published.")
+        out.append("The static schedule isn't loaded, so the boards get no departures.")
     fetched = realtime.snapshot.trip_updates_fetched_at
     if not realtime_is_live(now):
         out.append("GP Metro's TripUpdate feed hasn't been fetched for "
                    f"{'ever' if not fetched else f'{int(now - fetched) // 60} min'}: the boards show the schedule only.")
     elif realtime.last_error:
         out.append(f"The last realtime fetch failed: {realtime.last_error}")
-    if PUBLISHING:
-        if publisher.last_error:
-            out.append(f"The last push to the web host failed: {publisher.last_error}")
-        elif publisher.last_ok is None and time.time() - started_at > 120:
-            out.append("Nothing has been pushed to the web host since startup.")
-        if publisher.last_verify and (publisher.served_lag_s is None or publisher.served_lag_s > SERVED_STALE_S):
-            out.append("The web host was serving old data at the last check "
-                       f"({publisher.verify_error or f'{publisher.served_lag_s} s old'}).")
-    elif not cfg.boards:
-        # With LTE boards configured, they sync directly and publishing is optional
-        out.append("Publishing is off (see [publish] in config.toml): the boards aren't getting updates from here.")
     if cycle_status["at"] and now - cycle_status["at"] > 3 * cfg.realtime_poll_interval_s + 60:
         out.append(f"The update cycle hasn't run for {int(now - cycle_status['at'])} s.")
     out += board_problems(now)
@@ -428,6 +381,7 @@ def board_problems(now: float) -> list[str]:
                 out.append(f"Board {name} hasn't synced since the server started.")
         elif now - b.last_sync_at > limit:
             out.append(f"Board {name} hasn't synced for {int(now - b.last_sync_at) // 60} min.")
+    out += boards.ota_problems(int(now))
     return out
 
 
@@ -470,9 +424,25 @@ async def board_sync(device: str, request: Request):
     return JSONResponse({**payload, "now": now, "ctl": ctl})
 
 
+@app.get("/v1/boards/{device}/firmware/{ver}.bin")
+def board_firmware(device: str, ver: str, request: Request):
+    """A firmware image for an OTA update (docs/ota.md). Token-checked: the image holds the board's credentials."""
+    board = boards.get(device)
+    if board is None:
+        raise HTTPException(404, "unknown board")
+    if not board.check_token(request.headers.get("X-Board-Token")):
+        raise HTTPException(401, "bad token")
+    path = boards.firmware_path(device, ver)
+    if path is None:
+        raise HTTPException(404, "no such firmware")
+    events.write("ota_download", device=device, ver=ver, client=request.client.host if request.client else None)
+    log.info("board %s is downloading firmware %s", device, ver)
+    return FileResponse(path, media_type="application/octet-stream")
+
+
 @app.get("/v1/boards/{device}/payload")
 def board_payload(device: str):
-    """What the board would get back right now (without a token: it's the published payload)."""
+    """What the board would get back right now (without a token: departures are public anyway)."""
     board = boards.get(device)
     if board is None:
         raise HTTPException(404, "unknown board")
@@ -485,7 +455,7 @@ def board_payload(device: str):
 
 @app.get("/stops/{code}/departures")
 def departures_json(code: str, debug: bool = False):
-    """The payload as last published (computed now if there isn't one yet); debug: every field, now."""
+    """The payload as last computed (or computed now if there isn't one yet); debug: every field, now."""
     code = _check_stop(code)
     now = int(time.time())
     if debug:
@@ -527,7 +497,6 @@ def health():
             "vehicles": len(snap.vehicles_by_trip),
             "error": realtime.last_error,
         },
-        "publish": publisher.status() if PUBLISHING else "disabled",
         "logging": {
             "last_logged_age_s": round(now - _last_logged) if _last_logged else None,
             "last_logged_rows": cycle_status["logged_rows"],

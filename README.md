@@ -28,9 +28,10 @@ goes up, the stop's departures come down. Between syncs the modem sleeps in PSM.
 A Good Display GDEM075T41WT: a 7.5", 800x480 black/white e-paper panel rated for -25°C to 50°C. Specs, firmware notes and wiring are in [docs/display.md](docs/display.md).
 
 ## Physical Layer Options
-- Wifi via ESP32 hardware [ Version 1 ]
+- Wifi via ESP32 hardware [ Version 1, retired ]
     - Advantages: Built into the ESP32 hardware, easy to setup and well supported
     - Disadvantages: Wifi is not hugely reliable outdoors, and relying on random public networks as a part of infrastructure isn't great. In practice the deployed board lost about a third of its wake-ups to weak WiFi.
+    - WiFi-only boards are no longer supported. WiFi is now only used for firmware updates over a local network, when the server asks for one (see docs/ota.md).
 - LoRa via external hardware
     - Advantages: LoRa has far better range and probably better reliability, and there's only one bridge to the internet instead of one on each ESP32. This solution might also be more scalable, though I'm not super familir with the scalability of LoRa used for this purpose
     - Disadvantages: Requires working around bandwith limitations (no photos sent to displays), and requires a gateway to bridge LoRa -> HTTPS. Also requires getting and using specialized LoRa hardware

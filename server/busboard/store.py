@@ -3,7 +3,7 @@
 data/busboard.db
   predictions           every log_interval_s, each stop's departures up to log_ahead_s ahead, as served
                         (est includes the drift correction; est - drift_s is the raw estimate), with the
-                        Departure's debug fields. `shown`: the row was in the published payload.
+                        Departure's debug fields. `shown`: the row was in the boards' payload.
   observed_departures   when buses actually left the watched stops, from vehicle positions (observe.py)
   telemetry             one row per board wake-up, uploaded in batches at each LTE sync (boards.py); the
                         common numbers as columns, everything as JSON in `raw`
@@ -134,7 +134,7 @@ class Store:
 
     # ---- writing
     def record_predictions(self, stop_code: str, ts: int, departures: list[Departure], shown: set[tuple]) -> int:
-        """shown: (trip_id, stop_sequence) of the departures in the published payload."""
+        """shown: (trip_id, stop_sequence) of the departures in the boards' payload."""
         values = []
         for d in departures:
             row = [ts, stop_code, int((d.trip_id, d.stop_sequence) in shown)]

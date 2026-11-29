@@ -2,7 +2,7 @@
 
 data/
   logs/events-YYYYMMDD.jsonl     one JSON object per line: startup, static rebuilds (with how many trip_ids
-                                 survived), feed and publish errors and recoveries, trip-ID match-rate dips
+                                 survived), feed and Grafana errors and recoveries, trip-ID match-rate dips
   archive/static/<name>.zip      every static feed version seen (name = fetch time + ETag)
   archive/YYYYMMDD/HHMMSS/       the realtime inputs at one moment (every log_interval_s):
       meta.json                  ts, static version file, feed fetch times

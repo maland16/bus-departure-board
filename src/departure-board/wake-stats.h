@@ -49,6 +49,16 @@ struct LteStats {
   uint8_t forcedResets;   // modem cold boots forced by failures since power-on
 };
 
+// One OTA download attempt over WiFi (docs/ota.md), on wake-ups that tried
+struct OtaAttemptStats {
+  bool attempted;
+  uint8_t err;            // OtaError, 0 = downloaded and verified
+  int8_t wifiRssi;        // dBm of the network joined (0 = none found)
+  uint16_t wifiMs;        // scan + join
+  uint16_t downloadMs;
+  uint16_t kb;            // KB received
+};
+
 // What happened during this wake-up, filled in by the drivers as they go and
 // recorded to the wake log right before deep sleep. Starts zeroed on every boot.
 struct WakeStats {
@@ -59,6 +69,7 @@ struct WakeStats {
   SyncResult syncResult;
   uint16_t syncInApplied; // the sync interval the server asked for (0 = default)
   LteStats lte;
+  OtaAttemptStats ota;
 };
 
 extern WakeStats wakeStats;

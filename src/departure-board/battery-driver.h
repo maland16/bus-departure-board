@@ -5,8 +5,8 @@
 
 /**
  * @brief Set up the ADC and sample solar & battery voltages.
- * Must be called before initWifi(), the sense pins are on ADC2 which
- * is unreliable while wifi is on.
+ * Call it early in each wake: the sense pins are on ADC2, which is
+ * unreliable while WiFi is on (WiFi only comes up for a local OTA update).
  */
 void initBatteryDriver(void);
 
@@ -15,5 +15,11 @@ float getSolarVoltage(void);
 float getBatteryVoltage(void);
 void printVoltages(void);
 bool isBatteryBelowCutoffVoltage(void);
+
+/**
+ * @brief Whether there's enough charge to spend on an OTA download over WiFi
+ * (docs/ota.md). The PowerFeather will answer this from its fuel gauge.
+ */
+bool batteryOkForOta(void);
 
 #endif // BATTERY_DRIVER_H

@@ -43,6 +43,7 @@ void recordWake(void) {
   r.lastCrashReason = (uint8_t)resetStats.lastCrashReason;
   r.otaState = (uint8_t)otaState();
   r.lte = wakeStats.lte;
+  r.ota = wakeStats.ota;
 
   const uint8_t slot = (wakeLogHead + wakeLogUsed) % WAKE_LOG_SIZE;
   wakeLog[slot] = r;
@@ -54,7 +55,7 @@ void recordWake(void) {
 }
 
 // Short keys keep the sync request small over cellular; the server expands
-// them (server/busboard/boards.py, WAKE_FIELDS)
+// them (server/busboard/boards.py, WAKE_FIELDS / LTE_FIELDS / OTA_FIELDS)
 void wakeLogToJson(JsonArray wakes) {
   for (uint8_t i = 0; i < wakeLogUsed; i++) {
     const WakeRecord &r = wakeLog[(wakeLogHead + i) % WAKE_LOG_SIZE];
@@ -103,6 +104,14 @@ void wakeLogToJson(JsonArray wakes) {
       lte["rx"] = l.bytesRx;
       lte["fb"] = l.failuresBeforeSync;
       lte["fr"] = l.forcedResets;
+    }
+    if (r.ota.attempted) {
+      JsonObject oa = w["oa"].to<JsonObject>();
+      oa["wf"] = r.ota.wifiMs;
+      oa["ws"] = r.ota.wifiRssi;
+      oa["er"] = r.ota.err;
+      oa["dm"] = r.ota.downloadMs;
+      oa["kb"] = r.ota.kb;
     }
   }
 }
