@@ -293,9 +293,10 @@ static int readPsmGrant(void) {
   return (atoi(f[0]) == 1 && nwTauS > 0) ? 1 : 0;
 }
 
-// Coming out of PSM the modem still says it's registered but has to find its cell
-// again before data works (+CSQ 99, +CPSI band 1/RSSI 125 meanwhile); the first
-// bench sync after a PSM wake-up failed its TCP connect for not waiting.
+// Coming out of PSM (or just registered after a cold boot) the modem says it's
+// registered but doesn't have the cell's signal yet (+CSQ 99, +CPSI band 1/RSSI
+// 125 meanwhile); the first bench sync after a PSM wake-up failed its TCP connect
+// for not waiting.
 #define LTE_CELL_WAIT_MS (15000)
 static uint32_t waitForCell(void) {
   const uint32_t start = millis();
@@ -340,10 +341,10 @@ SyncResult lteAttach(LteStats &stats) {
   ltePsmReport();
 #endif
 
-  if (!stats.coldBoot) {
-    const uint32_t cellMs = waitForCell();
-    Serial.printf("LTE: on a cell %u ms after waking\n", cellMs);
-  }
+  // After a cold boot too: registration can come back before the radio has the
+  // cell's signal (bench: +CPSI band 1/RSSI 125 and a 4 s TCP connect)
+  const uint32_t cellMs = waitForCell();
+  Serial.printf("LTE: on a cell after %u ms\n", cellMs);
 
   // Which mode we'll leave the modem in afterwards
   const LteMode wanted = psm ? LTE_MODE_PSM : LTE_MODE_POWER_CYCLE;
