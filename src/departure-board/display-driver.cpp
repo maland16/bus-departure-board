@@ -28,8 +28,10 @@
 static GxEPD2_BW<GxEPD2_750_GDEY075T7, GxEPD2_750_GDEY075T7::HEIGHT>
     display(GxEPD2_750_GDEY075T7(EPD_CS, EPD_DC, EPD_RST, EPD_BUSY));
 
-// The board shows the first 8 departures still to come
-#define BOARD_ROWS (8)
+// The board shows the first 7 departures still to come, the first BIG_ROWS
+// of them larger
+#define BOARD_ROWS (7)
+#define BIG_ROWS (2)
 
 RTC_DATA_ATTR static BoardData board;
 
@@ -39,10 +41,22 @@ RTC_DATA_ATTR static BoardData board;
 RTC_DATA_ATTR static uint32_t lastDrawnCrc = 0;
 RTC_DATA_ATTR static bool lastDrawnCrcValid = false;
 
-// ---- Portrait layout, 480 wide x 800 tall (copies server/busboard/render.py) ----
+// ---- Portrait layout, 480 wide x 800 tall ----
 static const int MARGIN = 16;
-static const int HEADER_H = 96;
+static const int HEADER_H = 56;
 static const int FOOTER_H = 34;
+static const int BIG_ROW_H = 120; // the rest share what's left
+
+// Every row is the route badge and time on one line, the headsign below; the
+// first BIG_ROWS are drawn larger
+struct RowStyle {
+  const GFXfont *bold; // route and time
+  int badgeMinW, badgePad, badgeY, badgeH, badgeR;
+  int line1Base;       // baseline of the route and time, from the row's top
+  int line2FromBottom; // baseline of the headsign, from the row's bottom
+};
+static const RowStyle BIG_STYLE = {&FreeSansBold24pt7b, 76, 20, 8, 54, 5, 52, 20};
+static const RowStyle SMALL_STYLE = {&FreeSansBold18pt7b, 56, 16, 8, 40, 4, 41, 16};
 
 void initDisplayDriver()
 {
@@ -150,11 +164,9 @@ struct Row {
   char route[8];
   char headsign[48];
   char time[12];
-  char status[40];
 };
 struct Screen {
   char stop[16];
-  char name[48];
   uint8_t rows;
   Row row[BOARD_ROWS];
   char footer[48];
@@ -165,9 +177,6 @@ static void buildScreen(Screen &s, uint32_t now, bool clockTimesOnly) {
   display.setRotation(3);   // portrait upside down on the 800x480 panel, fonts measure in this frame
 
   snprintf(s.stop, sizeof(s.stop), "STOP %s", board.stop);
-  strlcpy(s.name, board.name, sizeof(s.name));
-  display.setFont(&FreeSansBold18pt7b);
-  fitText(s.name, sizeof(s.name), display.width() - 2 * MARGIN);
 
   for (uint8_t i = 0; i < board.count && s.rows < BOARD_ROWS; i++) {
     const Departure &d = board.deps[i];
@@ -186,41 +195,15 @@ static void buildScreen(Screen &s, uint32_t now, bool clockTimesOnly) {
       snprintf(r.time, sizeof(r.time), "%ld min", (long)mins);
     }
 
-    if (d.src == 0) {
-      strlcpy(r.status, "scheduled", sizeof(r.status));
-    } else {
-      // The clock time, unless it's already the big time on the right
-      char clock[16] = "";
-      if (!showClock) {
-        formatClock(clock, sizeof(clock), d.est);
-        strlcat(clock, ", ", sizeof(clock));
-      }
-      const int32_t delayS = (int32_t)d.est - (int32_t)d.sched;
-      const int32_t delayMin = (delayS + (delayS >= 0 ? 30 : -30)) / 60; // rounded
-      char rel[20];
-      if (delayMin == 0) {
-        strlcpy(rel, "on time", sizeof(rel));
-      } else {
-        snprintf(rel, sizeof(rel), "%ld min %s", (long)abs(delayMin), delayMin > 0 ? "late" : "early");
-      }
-      snprintf(r.status, sizeof(r.status), "%s%s%s", d.src == 1 ? "~" : "", clock, rel);
-    }
-
-    // Headsign gets the rest of the line after the route badge, the status
-    // whatever's left of the time below it
-    display.setFont(&FreeSansBold18pt7b);
-    const int badgeW = max(56, textWidth(r.route) + 16);
-    const int timeW = textWidth(r.time);
-    const int textW = display.width() - 2 * MARGIN - badgeW - 12;
+    // The headsign gets a line of its own, the full width
     strlcpy(r.headsign, d.headsign, sizeof(r.headsign));
     display.setFont(&FreeSans18pt7b);
-    fitText(r.headsign, sizeof(r.headsign), textW);
-    display.setFont(&FreeSans12pt7b);
-    fitText(r.status, sizeof(r.status), textW - timeW - 12);
+    fitText(r.headsign, sizeof(r.headsign), display.width() - 2 * MARGIN);
   }
 
-  strlcpy(s.footer, board.live ? "~ estimated" : "Schedule only - live tracking down",
-          sizeof(s.footer));
+  // Times are shown the same whatever their source (src): measured against
+  // actual departures, estimates from another stop were as good as predictions
+  if (!board.live) strlcpy(s.footer, "Schedule only - live tracking down", sizeof(s.footer));
 }
 
 // asOf ("as of 7:42 pm", when this refresh was drawn) is kept out of Screen so
@@ -229,45 +212,41 @@ static void buildScreen(Screen &s, uint32_t now, bool clockTimesOnly) {
 static void drawScreen(const Screen &s, const char *asOf) {
   const int panelW = display.width();
   const int panelH = display.height();
-  const int rowH = (panelH - HEADER_H - FOOTER_H) / BOARD_ROWS;
+  const int smallRowH = (panelH - HEADER_H - FOOTER_H - BIG_ROWS * BIG_ROW_H) / (BOARD_ROWS - BIG_ROWS);
 
   display.fillScreen(GxEPD_WHITE);
   display.setTextColor(GxEPD_BLACK);
 
   // Header
-  display.setFont(&FreeSans12pt7b);
-  display.setCursor(MARGIN, 32);
-  display.print(s.stop);
   display.setFont(&FreeSansBold18pt7b);
-  display.setCursor(MARGIN, 74);
-  display.print(s.name);
+  display.setCursor(MARGIN, 38);
+  display.print(s.stop);
   display.fillRect(MARGIN, HEADER_H - 6, panelW - 2 * MARGIN, 3, GxEPD_BLACK);
 
+  int y = HEADER_H;
   for (uint8_t i = 0; i < s.rows; i++) {
     const Row &r = s.row[i];
-    const int y = HEADER_H + i * rowH;
+    const bool big = i < BIG_ROWS;
+    const int rowH = big ? BIG_ROW_H : smallRowH;
+    const int rowY = y;
+    y += rowH;
 
-    // First line: route badge (white on black), then the headsign
-    display.setFont(&FreeSansBold18pt7b);
-    const int badgeW = max(56, textWidth(r.route) + 16);
-    const int textX = MARGIN + badgeW + 12;
-    display.fillRoundRect(MARGIN, y + 6, badgeW, 40, 4, GxEPD_BLACK);
+    // First line: route badge (white on black), time right aligned; second
+    // line: the headsign, the full width
+    const RowStyle &st = big ? BIG_STYLE : SMALL_STYLE;
+    display.setFont(st.bold);
+    const int badgeW = max(st.badgeMinW, textWidth(r.route) + st.badgePad);
+    display.fillRoundRect(MARGIN, rowY + st.badgeY, badgeW, st.badgeH, st.badgeR, GxEPD_BLACK);
     display.setTextColor(GxEPD_WHITE);
-    drawCentered(r.route, MARGIN + badgeW / 2, y + 39);
+    drawCentered(r.route, MARGIN + badgeW / 2, rowY + st.line1Base);
     display.setTextColor(GxEPD_BLACK);
+    drawRightAligned(r.time, panelW - MARGIN, rowY + st.line1Base);
     display.setFont(&FreeSans18pt7b);
-    display.setCursor(textX, y + 39);
+    display.setCursor(MARGIN, rowY + rowH - st.line2FromBottom);
     display.print(r.headsign);
 
-    // Second line: status under the headsign, time right aligned
-    display.setFont(&FreeSansBold18pt7b);
-    drawRightAligned(r.time, panelW - MARGIN, y + rowH - 9);
-    display.setFont(&FreeSans12pt7b);
-    display.setCursor(textX, y + rowH - 11);
-    display.print(r.status);
-
     if (i < s.rows - 1) {
-      display.drawFastHLine(MARGIN, y + rowH - 2, panelW - 2 * MARGIN, GxEPD_BLACK);
+      display.drawFastHLine(MARGIN, rowY + rowH - 2, panelW - 2 * MARGIN, GxEPD_BLACK);
     }
   }
 
@@ -291,10 +270,10 @@ void drawBoard(bool clockTimesOnly) {
   static Screen screen; // static: ~900 bytes, keep it off the stack
   buildScreen(screen, now, clockTimesOnly);
 
-  Serial.printf("%s, %s\n", screen.stop, screen.name);
+  Serial.printf("%s\n", screen.stop);
   for (uint8_t i = 0; i < screen.rows; i++) {
     const Row &r = screen.row[i];
-    Serial.printf("  %-4s %-30s %8s  %s\n", r.route, r.headsign, r.time, r.status);
+    Serial.printf("  %-4s %-30s %8s\n", r.route, r.headsign, r.time);
   }
   Serial.printf("  (%s)\n", screen.footer);
 
