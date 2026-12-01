@@ -83,6 +83,22 @@ def test_influx_lines():
     assert "rsrp=-95i" in lines[1] and "psm=1i" in lines[1] and f" {now}000000000" in lines[1]
 
 
+def test_influx_lines_leave_out_unknown_signal():
+    # A sync that failed before the modem could read the cell: the firmware sends 0s
+    failed = wake(10, synced=True, sy=4, hc=0, lte={"rssi": 0, "rsrp": 0, "rsrq": 0, "sinr": 0, "band": 0,
+                                                   "cell": "", "psm": 1, "cb": 0, "tt": 5735})
+    diag, net = influx_lines(wake_rows(sync_body([failed]), 1_800_000_000)[0])
+    for name in ("lte_rssi", "lte_rsrp", "lte_rsrq", "lte_sinr"):
+        assert f"{name}=" not in diag
+    for name in ("rssi", "rsrp", "rsrq", "sinr"):
+        assert f",{name}=" not in net and f" {name}=" not in net
+    assert "total_ms=5735i" in net and "band=" not in net.split(" ")[0]
+    # SINR 0 is a real reading when RSRP is known
+    ok = wake(10, synced=True, lte={"rssi": -70, "rsrp": -100, "rsrq": -12, "sinr": 0})
+    diag, net = influx_lines(wake_rows(sync_body([ok]), 1_800_000_000)[0])
+    assert "lte_sinr=0i" in diag and "sinr=0i" in net
+
+
 def test_influx_escaping():
     row = wake_rows(sync_body([wake(10, synced=True, lte={"op": "a b,c=d"})], fw="x y"), 1_800_000_000)[0]
     assert "fw=x\\ y" in influx_lines(row)[0]

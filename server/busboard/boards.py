@@ -160,7 +160,15 @@ def influx_lines(row: dict) -> list[str]:
     still apply, so dashboards keep working) plus a `network` point for wake-ups that synced."""
     ts = int(row["t"]) * 1_000_000_000
     tags = f"device={_tag(row['device'])},fw={_tag(row.get('fw', 'unknown'))}"
-    g = row.get
+    # The firmware sends 0 for signal readings it couldn't get (e.g. a sync that never got a data
+    # connection); leave them out rather than chart a perfect 0 dBm. SINR 0 is a real reading, so
+    # it goes with RSRP: both come from the same +CPSI? reply.
+    unknown = set()
+    if row.get("lte_rssi") == 0:
+        unknown.add("lte_rssi")
+    if row.get("lte_rsrp") == 0:
+        unknown |= {"lte_rsrp", "lte_rsrq", "lte_sinr"}
+    g = lambda name, default=None: None if name in unknown else row.get(name, default)  # noqa: E731
     diag = [
         ("solar_v", g("solar_mv", 0) / 1000), ("battery_v", g("battery_mv", 0) / 1000),
         ("chip_temp_c", g("chip_temp_dc", 0) / 10),
