@@ -58,11 +58,11 @@ dashboard shows each stop's mean absolute error for predictions made 5-20 minute
 To test a change to the estimates against real outcomes, replay the archive through it:
 
 ```sh
-rsync -a busbox@192.168.1.27:busboard/data/ data-pi/        # data-pi/ is gitignored
-uv run python -m busboard.accuracy data-pi                     # by minutes before departure
-uv run python -m busboard.accuracy data-pi --by src            # or --by stop / route
-uv run python -m busboard.accuracy data-pi --config trial.toml # e.g. with block_propagation = true
-uv run python -m busboard.accuracy data-pi --rows acc.jsonl    # every scored prediction
+rsync -a busboard@<vps>:busboard/data/ data-vps/               # data-vps/ is gitignored; no --delete
+uv run python -m busboard.accuracy data-vps                     # by minutes before departure
+uv run python -m busboard.accuracy data-vps --by src            # or --by stop / route
+uv run python -m busboard.accuracy data-vps --config trial.toml # e.g. with block_propagation = true
+uv run python -m busboard.accuracy data-vps --rows acc.jsonl    # every scored prediction
 ```
 
 Actual departures come from the live observations where available (30 s resolution). Otherwise they're worked out
@@ -71,18 +71,18 @@ archives too, since predictions only need the realtime feeds.
 
 ## Logs
 
-Everything is under `data/` on the Pi (`~/busboard/data`):
+Everything is under `data/` on the server (`~/busboard/data`):
 
 | Path | What | Kept |
 | - | - | - |
 | `busboard.db` `predictions` | Every 2 min, each stop's departures up to 60 min ahead, as served (`est` includes the drift correction, `drift_s` says how much), with `shown` (in the payload) and debug columns: `src`, `stop_sequence`, `vehicle_id`, `vehicle_age_s`, `rt_updates`, `origin_delay_s`, `ref_stop_sequence`, `timepoint_wait_s`, `held_at_timepoint`, `from_vehicle`, `stale_vehicle` | 30 days |
 | `busboard.db` `observed_departures` | When buses actually left each watched stop | 30 days |
-| `archive/YYYYMMDD/HHMMSS/` | Both realtime feeds every 2 min (gzipped, ~15 MB/day), for replaying | 30 days |
+| `busboard.db` `telemetry` | Every board wake-up record, as uploaded (see "The boards") | 30 days |
+| `archive/YYYYMMDD/HHMMSS/` | Both realtime feeds every 2 min (gzipped, ~10 MB/day), for replaying | 30 days |
 | `archive/static/` | Every static feed version seen | 60 versions |
 | `logs/events-YYYYMMDD.jsonl` | Startup, static rebuilds (incl. how many trip IDs survived), feed and Grafana errors and recoveries, trip-ID match dips (with a sample of unmatched IDs) | 30 days |
 
-`busboard.db` was `compare.db` until the UCOP comparison was removed (2026-11). On first start the server renames it,
-keeps our side of the comparison rows as `predictions` and drops the rest.
+Archive directories, event log names and their timestamps are in the server's local time: UTC on the VPS.
 
 Live accuracy, straight from the database (no replay needed):
 
@@ -106,13 +106,13 @@ Each board syncs over LTE with `POST /v1/boards/<device>/sync` (header `X-Board-
 ```
 
 - `sync_in`: seconds until the next sync (`[boards] default_sync_interval_s`, or `idle_sync_interval_s` when the stop
-  has nothing within `idle_lookahead_s`).
+  has nothing within `idle_lookahead_s`; the firmware caps it at 1350 s, see `config.example.toml`).
 - `ota`: `null`, or `{"ver","hw","url","sha256","size","until"}` when the board should run other firmware (below).
 
 Boards, their tokens and their stops are in `config.toml` (`[boards.devices]`). The stop is only set there: a
 board learns it from each sync, so moving one is a config change and a deploy. Telemetry rows go into `busboard.db` (`telemetry`)
-and, with `[grafana] enabled`, are forwarded to Grafana Cloud from a background thread (field reference in
-[docs/dataSchema.md](../docs/dataSchema.md)). The dashboard's **Boards** section shows each board's last sync, power,
+and, with `[grafana] enabled`, are forwarded to Grafana Cloud from a background thread, except records over 50 min
+old, which Grafana Cloud would refuse (field reference in [docs/dataSchema.md](../docs/dataSchema.md)). The dashboard's **Boards** section shows each board's last sync, power,
 LTE signal and firmware; `/health` has the same as JSON; `/v1/boards/<device>/payload` shows what a board would get.
 
 ### Firmware updates
@@ -163,9 +163,11 @@ uv run uvicorn busboard.app:app --port 8080     # BUSBOARD_CONFIG=... to use ano
 ## Deploying
 
 ```sh
-server/deploy/deploy.sh                       # defaults to the Pi, busbox@192.168.1.27
-BUSBOARD_HOST=busboard@board.example.com server/deploy/deploy.sh   # or any user@host
+BUSBOARD_CONFIG=server/config.vps.toml server/deploy/deploy.sh busboard@<vps>
 ```
+
+The host is required (or `BUSBOARD_HOST=user@host`); `BUSBOARD_CONFIG` picks the local config file to upload as the
+host's `config.toml` (default `server/config.toml`).
 
 This copies `server/` to `~/busboard`, installs `uv` if needed, enables lingering, and runs it as a systemd **user**
 service on port 8080.
@@ -188,13 +190,11 @@ Then from this repo:
 1. Give the VPS its own config: `cp server/config.toml server/config.vps.toml` (gitignored). Add `[grafana]` (enabled,
    url, user, token) and a `[boards.devices."departure-board-<serial>"]` entry with a long random token
    (`openssl rand -hex 24`). `deploy.sh` uploads `$BUSBOARD_CONFIG` (default `server/config.toml`) as the host's `config.toml`.
-2. Optionally copy the Pi's history first: `scp busbox@192.168.1.27:busboard/data/busboard.db` to
-   `~busboard/busboard/data/` on the VPS (stop the Pi service briefly so the copy is consistent).
-3. `BUSBOARD_CONFIG=server/config.vps.toml server/deploy/deploy.sh busboard@<vps>`, then `curl http://<vps>:8080/health`.
-4. Add a DNS A record (e.g. `busboard.<your domain>`) and put the name, port 8080 and token in the board's
+2. `BUSBOARD_CONFIG=server/config.vps.toml server/deploy/deploy.sh busboard@<vps>`, then `curl http://<vps>:8080/health`.
+3. Add a DNS A record (e.g. `busboard.<your domain>`) and put the name, port 8080 and token in the board's
    `credentials.h` (`BOARD_SERVER_HOST`, `BOARD_SERVER_PORT`, `BOARD_TOKEN`).
 
-The service stays on 8080 so the same unit file works on the Pi and the VPS. To serve on :80 instead, add
+The service runs on 8080 as an unprivileged user. To serve on :80 instead, add
 `net.ipv4.ip_unprivileged_port_start=80` under `/etc/sysctl.d/`, change `--port` in `deploy/busboard.service`, and open
 80 in the firewall. Nothing on the home network is exposed; the only writable route is the token-checked sync, and the
 dashboard, `/health` and departures are readable by anyone who knows the address.
@@ -215,7 +215,7 @@ Copy `deploy/alloy/config.alloy` to `/etc/alloy/config.alloy` and append the cre
 `GCLOUD_PROM_TOKEN` (the same user and token as `[grafana]`). Then `systemctl enable --now alloy`. Alloy uses about
 200 MB of RAM.
 
-Logs (user journals aren't stored separately on the Pi, so read them from the system journal):
-`ssh busbox@192.168.1.27 journalctl _SYSTEMD_USER_UNIT=busboard.service -f`
+Logs: `ssh busboard@<vps> journalctl --user -u busboard -f`. Requests from internet scanners (404s, "Invalid HTTP
+request received") are normal on a public port.
 
-On the Pi 3, startup takes ~25 s while the static feed is indexed.
+Startup takes ~2 s on the VPS while the static feed is indexed.

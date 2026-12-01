@@ -53,7 +53,7 @@ class Config:
 
 
 def load_config(path: Path | None = None) -> Config:
-    """Unknown keys and sections (e.g. the old [ucop], [minimap] and [publish]) are ignored."""
+    """Unknown keys and sections are ignored."""
     path = Path(path or os.environ.get("BUSBOARD_CONFIG", DEFAULT_CONFIG))
     if not path.exists() and path == DEFAULT_CONFIG:
         raise FileNotFoundError(f"{path} not found. Start from the template: cp {EXAMPLE_CONFIG.name} {path.name}")
@@ -61,7 +61,6 @@ def load_config(path: Path | None = None) -> Config:
     feeds, deps = raw["feeds"], raw["departures"]
     logs = raw.get("logging", {})
     grafana, boards = raw.get("grafana", {}), raw.get("boards", {})
-    old_ucop = raw.get("ucop", {})  # settings that lived there before the UCOP comparison was removed
     data_dir = Path(raw.get("data_dir", "data"))
     if not data_dir.is_absolute():
         data_dir = path.parent / data_dir
@@ -81,10 +80,10 @@ def load_config(path: Path | None = None) -> Config:
         block_layover_s=deps.get("block_layover_s", 0) if deps.get("block_propagation", False) else None,
         drift_correction=bool(deps.get("drift_correction", False)),
         drift_window_s=int(deps.get("drift_window_s", 3 * 3600)),
-        payload_rows=int(deps.get("payload_rows", deps.get("board_rows", 12))),
-        log_interval_s=int(logs.get("log_interval_s", old_ucop.get("compare_interval_s", 120))),
+        payload_rows=int(deps.get("payload_rows", 12)),
+        log_interval_s=int(logs.get("log_interval_s", 120)),
         log_ahead_s=int(logs.get("log_ahead_s", 3600)),
-        retention_days=int(logs.get("retention_days", old_ucop.get("retention_days", 30))),
+        retention_days=int(logs.get("retention_days", 30)),
         archive_days=int(logs.get("archive_days", 30)),
         static_versions_kept=int(logs.get("static_versions_kept", 60)),
         grafana_enabled=bool(grafana.get("enabled", False)),
@@ -93,7 +92,8 @@ def load_config(path: Path | None = None) -> Config:
         grafana_token=str(grafana.get("token", "")),
         grafana_timeout_s=int(grafana.get("timeout_s", 10)),
         boards_default_sync_interval_s=int(boards.get("default_sync_interval_s", 360)),
-        boards_idle_sync_interval_s=int(boards.get("idle_sync_interval_s", 1800)),
+        # At most 1350: the firmware's SYNC_INTERVAL_MAX_S (its 16-record wake log; config.example.toml)
+        boards_idle_sync_interval_s=int(boards.get("idle_sync_interval_s", 1350)),
         boards_idle_lookahead_s=int(boards.get("idle_lookahead_s", 7200)),
         boards={
             name: BoardConfig(device=name, token=str(b.get("token", "")), stop=str(b.get("stop", "")),

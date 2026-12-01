@@ -2,7 +2,7 @@
 checking in, and is it logging?
 
 Rendered on the server from in-memory state; the database and disk figures are cached for a minute
-so a page left open (it refreshes every 30 s) costs the Pi next to nothing.
+so a page left open (it refreshes every 30 s) costs the server next to nothing.
 """
 
 from __future__ import annotations
@@ -14,17 +14,21 @@ import shutil
 import threading
 import time
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 from .boards import DISPLAY_RESULTS, OTA_ERRORS, OTA_STATES, SYNC_RESULTS
 
 STATS_TTL_S = 60
 EVENTS_SHOWN = 25
-SERVICE_HOURS = (4, 23)  # local; the boards sleep outside these (WAKE_UP_TIME_HOUR/SLEEP_TIME_HOUR in the firmware)
+SERVICE_HOURS = (4, 23)  # the boards sleep outside these (WAKE_UP_TIME_HOUR/SLEEP_TIME_HOUR in the firmware)
 
 
-def in_service_hours(now: float) -> bool:
-    hour = dt.datetime.fromtimestamp(now).hour
+def in_service_hours(now: float, tz: ZoneInfo | None = None) -> bool:
+    """tz: the boards' timezone (the feed's); None = the server's own clock."""
+    hour = dt.datetime.fromtimestamp(now, tz).hour
     return SERVICE_HOURS[0] <= hour < SERVICE_HOURS[1]
+
+
 _stats_lock = threading.Lock()
 _stats: dict = {"at": 0.0}
 
@@ -152,7 +156,8 @@ def _board_rows(a, st: dict, now: float) -> str:
         seen = b["last_sync_age_s"]
         if seen is None and last:
             seen = now - last.get("received_at", now)
-        ok = seen is not None and seen <= 3 * a.cfg.boards_default_sync_interval_s + 120
+        # Overnight the boards are asleep, so a long silence is expected
+        ok = seen is not None and (seen <= a.board_sync_limit_s(a.boards.boards[name]) or not a.in_service_hours(now))
         lte = "–"
         if sync:
             lte = (f'{_e(sync.get("lte_operator") or "?")} B{sync.get("lte_band", "?")} '
@@ -216,6 +221,8 @@ def render(a) -> str:
             ("Last push", _flag(gs["error"] is None and gs["last_ok_age_s"] is not None, _ago(gs["last_ok_age_s"]))),
             ("Points sent", f'{gs["sent_points"]:,}'
              + (f' <span class="bad">({gs["dropped_batches"]} batches dropped)</span>' if gs["dropped_batches"] else "")
+             + (f' <span class="muted">({gs["skipped_old"]} records too old for Grafana, kept in busboard.db)</span>'
+                if gs["skipped_old"] else "")
              + (f' <span class="muted">({gs["queued"]} queued)</span>' if gs["queued"] else "")),
             ("Last error", _e(gs["error"] or "none")),
         ])

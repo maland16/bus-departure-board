@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Copy server/ to the host (the Pi, or the VPS), install dependencies, and (re)start the service.
-# Usage: server/deploy/deploy.sh [user@host]     (or BUSBOARD_HOST=user@host)
+# Copy server/ to the host, install dependencies, and (re)start the service.
+# Usage: server/deploy/deploy.sh user@host     (or BUSBOARD_HOST=user@host)
 #        BUSBOARD_CONFIG=server/config.vps.toml server/deploy/deploy.sh busboard@<vps>
 set -euo pipefail
 
-TARGET="${1:-${BUSBOARD_HOST:-busbox@192.168.1.27}}"
+TARGET="${1:-${BUSBOARD_HOST:-}}"
+if [ -z "$TARGET" ]; then
+  echo "Usage: $0 user@host   (or BUSBOARD_HOST=user@host; BUSBOARD_CONFIG picks the config to upload)" >&2
+  exit 2
+fi
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 # The config isn't in git (it holds the board tokens and Grafana credentials). Each host can have its own
 # (e.g. only one of them forwards to Grafana); it lands on the host as config.toml.

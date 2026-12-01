@@ -8,8 +8,7 @@ data/
       meta.json                  ts, static version file, feed fetch times
       TripUpdate.pb.gz
       VehiclePosition.pb.gz
-                                 (older snapshots also hold ucop-<stop>.html.gz, from the UCOP comparison; ignored)
-  busboard.db                    predictions and observed departures (see store.py)
+  busboard.db                    predictions, observed departures and board telemetry (see store.py)
 
 `python -m busboard.accuracy <data dir>` replays the archive through the current code (replay_inputs).
 """

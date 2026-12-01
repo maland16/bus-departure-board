@@ -86,7 +86,7 @@ class DepartureObserver:
     # trip_id -> when a bus not yet due to start was first seen at (or heading to) its early layover stop
     _at_layover: dict[str, int] = field(default_factory=dict)
     _done: set[tuple[str, int]] = field(default_factory=set)
-    _index_version: str | None = None
+    _index_version: tuple[str, int] | None = None  # (version, id) of the index _watched was built from
     _watched: dict[str, list[tuple[int, str]]] = field(default_factory=dict)  # trip -> [(seq, stop_id)]
 
     def _watched_visits(self, index: StaticIndex) -> dict[str, list[tuple[int, str]]]:

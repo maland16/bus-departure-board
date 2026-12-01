@@ -51,7 +51,7 @@ stale_vehicle_s = 900
 payload_rows = 12
 
 [logging]
-# Every log_interval_s: the raw realtime feeds go into data/archive/ (gzipped, ~20 MB/day), so
+# Every log_interval_s: the raw realtime feeds go into data/archive/ (gzipped, ~10 MB/day), so
 # `python -m busboard.accuracy` can replay them through changed code, and the predictions served
 # for each stop (up to log_ahead_s ahead) go into data/busboard.db with the observed departures.
 log_interval_s = 120
@@ -75,9 +75,11 @@ timeout_s = 10
 [boards]
 # The boards sync over LTE (POST /v1/boards/<device>/sync): telemetry up, departures down.
 # Every response tells the board when to sync next: default_sync_interval_s normally, or
-# idle_sync_interval_s when the stop has no departure within idle_lookahead_s.
+# idle_sync_interval_s when the stop has no departure within idle_lookahead_s. The firmware caps
+# it at 1350 (SYNC_INTERVAL_MAX_S): 15 wake-ups of 90 s, which is what its wake log holds, and
+# short enough that one failed sync after it doesn't leave the board showing "Data stale" (30 min).
 default_sync_interval_s = 360
-idle_sync_interval_s = 1800
+idle_sync_interval_s = 1350
 idle_lookahead_s = 7200
 
 # One table per board. The token must match BOARD_TOKEN in its credentials.h. The stop is

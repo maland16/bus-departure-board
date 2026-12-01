@@ -1,16 +1,19 @@
 """The boards' sync endpoint: auth, telemetry ingestion, line protocol, control fields."""
 
 import importlib
+import os
 import re
 import sys
 import time as _time
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
 
 from busboard import boards as boards_mod
-from busboard.boards import BadSync, influx_lines, wake_rows
+from busboard.boards import BadSync, BoardRegistry, influx_lines, wake_rows
 from busboard.config import EXAMPLE_CONFIG, load_config
+from busboard.dashboard import in_service_hours
 from busboard.realtime import RealtimeSnapshot, parse_trip_updates
 from busboard.store import Store
 
@@ -21,11 +24,12 @@ TOKEN = "change-me"  # as in config.example.toml
 
 
 def wake(t, synced=False, **over):
-    w = {"t": t, "aw": 5200, "wc": 12, "cc": 0, "bc": 0, "hm": 180000, "rf": 4100, "dl": 0, "bv": 3312, "sv": 5900,
+    w = {"t": t, "aw": 5200, "wc": 12, "cc": 0, "bc": 0, "hm": 180000, "rf": 4100, "bv": 3312, "sv": 5900,
          "tc": 215, "hc": 0, "si": 0, "da": 120, "dr": 1, "dm": 1, "sy": 0, "rr": 8, "lc": 0, "ot": 0}
     if synced:
-        w.update(sy=1, hc=200, dl=2300, si=360, lte={
-            "wk": 320, "rg": 1500, "pd": 800, "ht": 2300, "tt": 5000, "cb": 0, "psm": 1, "rssi": -71, "ber": 0,
+        w.update(sy=1, hc=200, si=360, lte={
+            "wk": 320, "rg": 1500, "cl": 2900, "pd": 800, "ht": 2300, "tt": 5000, "cb": 0, "psm": 1, "rssi": -71,
+            "ber": 99,
             "rsrp": -95, "rsrq": -10, "sinr": 12, "band": 12, "cell": "1A2B3C", "tac": "1234", "op": "310410",
             "mv": 3290, "tx": 1800, "rx": 900, "fb": 0, "fr": 0})
     w.update(over)
@@ -76,33 +80,54 @@ def test_influx_lines():
     assert fields["battery_v"] == "3.312" and fields["chip_temp_c"] == "21.500" and fields["awake_ms"] == "5200i"
     assert fields["synced"] == "0i" and "lte_rsrp" not in fields and "rssi" not in fields  # no wifi rssi any more
 
-    lines = influx_lines(synced)
-    assert len(lines) == 2
-    assert "lte_total_ms=5000i" in lines[0] and "modem_v=3.290" in lines[0]
-    assert lines[1].startswith(f"network,device={DEVICE},fw=abc1234,operator=310410,band=12,cell=1A2B3C ")
-    assert "rsrp=-95i" in lines[1] and "psm=1i" in lines[1] and f" {now}000000000" in lines[1]
+    (line,) = influx_lines(synced)  # one point per wake-up, synced or not
+    fields = dict(f.split("=") for f in line.split(" ")[1].split(","))
+    assert fields["lte_total_ms"] == "5000i" and fields["lte_cell_ms"] == "2900i" and fields["lte_rsrp"] == "-95i"
+    assert fields["modem_v"] == "3.290" and fields["lte_band"] == "12i"
+    # Not forwarded: the duplicate mV reading, and the strings (operator, cell, TAC: busboard.db has them)
+    assert not {"modem_mv", "download_ms", "lte_operator", "lte_cell", "lte_tac"} & set(fields)
 
 
 def test_influx_lines_leave_out_unknown_signal():
     # A sync that failed before the modem could read the cell: the firmware sends 0s
     failed = wake(10, synced=True, sy=4, hc=0, lte={"rssi": 0, "rsrp": 0, "rsrq": 0, "sinr": 0, "band": 0,
                                                    "cell": "", "psm": 1, "cb": 0, "tt": 5735})
-    diag, net = influx_lines(wake_rows(sync_body([failed]), 1_800_000_000)[0])
+    (diag,) = influx_lines(wake_rows(sync_body([failed]), 1_800_000_000)[0])
     for name in ("lte_rssi", "lte_rsrp", "lte_rsrq", "lte_sinr"):
         assert f"{name}=" not in diag
-    for name in ("rssi", "rsrp", "rsrq", "sinr"):
-        assert f",{name}=" not in net and f" {name}=" not in net
-    assert "total_ms=5735i" in net and "band=" not in net.split(" ")[0]
+    assert "lte_total_ms=5735i" in diag
     # SINR 0 is a real reading when RSRP is known
     ok = wake(10, synced=True, lte={"rssi": -70, "rsrp": -100, "rsrq": -12, "sinr": 0})
-    diag, net = influx_lines(wake_rows(sync_body([ok]), 1_800_000_000)[0])
-    assert "lte_sinr=0i" in diag and "sinr=0i" in net
+    (diag,) = influx_lines(wake_rows(sync_body([ok]), 1_800_000_000)[0])
+    assert "lte_sinr=0i" in diag
 
 
 def test_influx_escaping():
-    row = wake_rows(sync_body([wake(10, synced=True, lte={"op": "a b,c=d"})], fw="x y"), 1_800_000_000)[0]
-    assert "fw=x\\ y" in influx_lines(row)[0]
-    assert "operator=a\\ b\\,c\\=d" in influx_lines(row)[1]
+    row = wake_rows(sync_body([wake(10, synced=True)], fw="x y,z=1"), 1_800_000_000)[0]
+    assert "fw=x\\ y\\,z\\=1 " in influx_lines(row)[0]
+
+
+def test_old_records_are_kept_but_not_sent_to_grafana(tmp_path):
+    # The night's last record (23:00) arrives with the 04:00 sync; Grafana Cloud refuses it, and
+    # would refuse the whole batch with it
+    class Grafana:
+        def __init__(self):
+            self.lines, self.skipped_old = [], 0
+
+        def push(self, lines):
+            self.lines += lines
+
+    class Events:
+        def write(self, *a, **kw):
+            pass
+
+    grafana, store = Grafana(), Store(tmp_path / "busboard.db")
+    reg = BoardRegistry(load_config(EXAMPLE_CONFIG), store, Events(), grafana)
+    now = int(_time.time())
+    rows = reg.ingest(DEVICE, sync_body([wake(now - 5 * 3600, synced=True), wake(now - 90), wake(now)]), now)
+    assert len(rows) == 3 and store.telemetry_counts_since(0)[DEVICE]["wakes"] == 3
+    assert grafana.skipped_old == 1 and len(grafana.lines) == 2
+    assert all(not line.endswith(f" {now - 5 * 3600}000000000") for line in grafana.lines)
 
 
 # ---- store
@@ -198,7 +223,6 @@ def test_sync_now_is_request_time_not_payload_time(app, monkeypatch):
 
 def test_sync_idle_interval_and_ota(app, monkeypatch):
     client = TestClient(app.app)
-    now = int(app.time.time())
     app._payloads = {}
     app.realtime.snapshot = RealtimeSnapshot()  # schedule only: next bus 18:05 is still within 2 h
     r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([]), headers={"X-Board-Token": TOKEN})
@@ -208,10 +232,10 @@ def test_sync_idle_interval_and_ota(app, monkeypatch):
     monkeypatch.setattr(app.time, "time", lambda: late)
     app._payloads = {"1117": {"v": 1, "now": late, "deps": [{"r": "4", "t": late + 3 * 3600, "s": late, "src": 0}]}}
     r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([]), headers={"X-Board-Token": TOKEN})
-    assert r.json()["ctl"]["sync_in"] == 1800
+    assert r.json()["ctl"]["sync_in"] == 1350
     app._payloads = {"1117": {"v": 1, "now": late, "deps": []}}
     assert client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([]),
-                       headers={"X-Board-Token": TOKEN}).json()["ctl"]["sync_in"] == 1800
+                       headers={"X-Board-Token": TOKEN}).json()["ctl"]["sync_in"] == 1350
 
 HW = "ADAFRUIT_FEATHER_ESP32S3_NOPSRAM"
 
@@ -246,7 +270,7 @@ def test_ota_offer_download_and_outcome(app, monkeypatch):
     assert any("isn't uploaded" in p for p in app.problems(now))
 
     sha = upload_image(app, "def5678")
-    assert sync(hw=None) is None and "doesn't report its hardware" in board.ota_blocked  # pre-OTA firmware
+    assert sync(hw=None) is None and "doesn't report its hardware" in board.ota_blocked
     assert sync(hw="ESP32S3_POWERFEATHER_V2") is None and "built for " + HW in board.ota_blocked
     assert sync() == {"ver": "def5678", "hw": HW, "url": f"/v1/boards/{DEVICE}/firmware/def5678.bin",
                       "sha256": sha, "size": 9, "until": now + 3600}
@@ -269,9 +293,12 @@ def test_ota_offer_download_and_outcome(app, monkeypatch):
     assert sync() is None
     upload_image(app, "def5678")
 
-    # The board reports progress; old firmware sent just the version
-    sync(ota="def5678")
+    # The board reports progress (anything but an object is ignored)
+    sync(ota={"ver": "def5678", "st": 1, "err": 0, "n": 0})
     assert board.ota == {"ver": "def5678", "st": 1, "err": 0, "n": 0}
+    sync(ota="def5678")
+    assert board.ota is None
+    sync(ota={"ver": "def5678", "st": 1, "err": 0, "n": 0})
     sync(ota={"ver": "def5678", "st": 1, "err": 6, "n": 1})
     assert events[-1][0] == "board_ota" and events[-1][1]["error"] == "sha256 mismatch"
     assert app.dashboard.render(app).count("sha256 mismatch") == 1
@@ -304,7 +331,7 @@ def test_sync_for_unknown_stop_still_takes_telemetry(app, monkeypatch):
     now = int(app.time.time())
     r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([wake(now)]), headers={"X-Board-Token": TOKEN})
     assert r.status_code == 200
-    assert r.json()["deps"] == [] and r.json()["now"] == now and r.json()["ctl"]["sync_in"] == 1800
+    assert r.json()["deps"] == [] and r.json()["now"] == now and r.json()["ctl"]["sync_in"] == 1350
     assert app.store.telemetry_counts_since(now - 10)[DEVICE]["wakes"] == 1
     assert any("stop 999" in p for p in app.problems(now))
 
@@ -312,7 +339,7 @@ def test_sync_for_unknown_stop_still_takes_telemetry(app, monkeypatch):
 def test_stop_comes_from_config_only(app, monkeypatch):
     client = TestClient(app.app)
     now = int(app.time.time())
-    # Older firmware also sent the stop it was built for; config wins
+    # A stop in the request is ignored; config wins
     r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([], stop="586"), headers={"X-Board-Token": TOKEN})
     assert r.json()["stop"] == "1117" and r.json()["deps"]
 
@@ -322,34 +349,70 @@ def test_stop_comes_from_config_only(app, monkeypatch):
     assert r.status_code == 200 and r.json()["deps"] == []
     assert any("has no `stop` in config" in p for p in app.problems(now))
 
-def test_board_silence_is_a_problem(app):
-    now = app.time.time()
+@pytest.fixture
+def utc_server_clock():
+    """The VPS runs in UTC: the server's local time isn't the boards'."""
+    old = os.environ.get("TZ")
+    os.environ["TZ"] = "UTC"
+    _time.tzset()
+    yield
+    if old is None:
+        del os.environ["TZ"]
+    else:
+        os.environ["TZ"] = old
+    _time.tzset()
+
+
+def test_service_hours_are_the_boards_not_the_servers():
+    ny = ZoneInfo("America/New_York")
+    assert in_service_hours(local(2026, 11, 6, 20, 0), ny)  # 01:00 UTC
+    assert not in_service_hours(local(2026, 11, 7, 2, 0), ny)  # 07:00 UTC
+    assert not in_service_hours(local(2026, 11, 6, 20, 0), ZoneInfo("UTC"))
+
+
+def test_board_silence_is_a_problem(app, utc_server_clock):
     daytime = local(2026, 11, 6, 12, 0)
     assert not app.board_problems(daytime)  # just started: too early to complain
     app.started_at = daytime - 3600
     assert any("hasn't synced since the server started" in p for p in app.board_problems(daytime))
     app.boards.get(DEVICE).last_sync_at = daytime - 3600
     assert any("hasn't synced for 60 min" in p for p in app.board_problems(daytime))
+    # In the boards' timezone, whatever the server's clock: 20:00 is service, 02:00 is night
+    evening = local(2026, 11, 6, 20, 0)
+    app.boards.get(DEVICE).last_sync_at = evening - 3600
+    assert any("hasn't synced for 60 min" in p for p in app.board_problems(evening))
     assert not app.board_problems(local(2026, 11, 7, 2, 0))  # asleep at night
+
+
+def test_dashboard_allows_for_the_idle_interval(app):
+    client = TestClient(app.app)
+    now = int(app.time.time())
+    board = app.boards.get(DEVICE)
+    board.last_sync_at = now - 1800
+    board.last_ctl = {"sync_in": 1350, "ota": None}  # told to wait 22.5 min: 30 min is fine
+    assert '<span class="good">30 min ago</span>' in client.get("/").text
+    assert not [p for p in app.problems(now) if "hasn't synced" in p]
+    board.last_ctl = {"sync_in": 360, "ota": None}
+    board.last_sync_at = now - 3600
+    assert '<span class="bad">60 min ago</span>' in client.get("/").text
 
 
 def test_grafana_forwarder_posts_lines(monkeypatch):
     posted = []
 
     class Resp:
-        def raise_for_status(self):
-            pass
+        status_code, text = 204, ""
 
     monkeypatch.setattr(boards_mod.httpx, "post", lambda url, **kw: posted.append((url, kw)) or Resp())
     fwd = boards_mod.GrafanaForwarder("https://grafana.invalid/write", "u", "t")
-    fwd.push(["diagnostics,device=x a=1i 1", "network,device=x b=2i 1"])
+    fwd.push(["diagnostics,device=x a=1i 1", "diagnostics,device=x b=2i 2"])
     for _ in range(100):
         if fwd.sent_points:
             break
         _real_sleep(0.01)
     assert fwd.sent_points == 2 and fwd.last_error is None
     url, kw = posted[0]
-    assert kw["auth"] == ("u", "t") and kw["content"] == b"diagnostics,device=x a=1i 1\nnetwork,device=x b=2i 1"
+    assert kw["auth"] == ("u", "t") and kw["content"] == b"diagnostics,device=x a=1i 1\ndiagnostics,device=x b=2i 2"
     assert fwd.status()["sent_points"] == 2
 
 
@@ -372,3 +435,21 @@ def test_grafana_forwarder_reports_failures(monkeypatch):
         _real_sleep(0.01)
     assert fwd.dropped_batches == 1 and "ConnectionError" in fwd.last_error
     assert errors == ["ConnectionError: down"]  # reported once, not per retry
+
+
+def test_grafana_forwarder_does_not_retry_a_refused_batch(monkeypatch):
+    posted = []
+
+    class Resp:
+        status_code, text = 400, "err-mimir-sample-timestamp-too-old\n"
+
+    monkeypatch.setattr(boards_mod.httpx, "post", lambda url, **kw: posted.append(kw) or Resp())
+    monkeypatch.setattr(boards_mod.time, "sleep", lambda s: None)
+    fwd = boards_mod.GrafanaForwarder("https://grafana.invalid/write", "u", "t")
+    fwd.push(["diagnostics,device=x a=1i 1"])
+    for _ in range(100):
+        if fwd.dropped_batches:
+            break
+        _real_sleep(0.01)
+    assert fwd.dropped_batches == 1 and len(posted) == 1
+    assert fwd.last_error == "HTTP 400: err-mimir-sample-timestamp-too-old"

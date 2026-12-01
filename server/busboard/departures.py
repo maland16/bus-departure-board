@@ -77,7 +77,7 @@ class Departure:
     vehicle_age_s: int | None
     stale_vehicle: bool
     # Another trip on the same block has a stale vehicle: this trip's prediction may be
-    # inherited from it. Flag only (logged), not acted on.
+    # inherited from it. Flag only (in the debug output), not acted on.
     stale_block: bool
     canceled: bool
     # Debugging: how many stop updates the trip had in the realtime feed (None = trip not in feed),

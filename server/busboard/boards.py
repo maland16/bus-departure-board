@@ -7,8 +7,7 @@ POST /v1/boards/<device>/sync, header X-Board-Token, JSON body from the firmware
   hw       the hardware it was built for (the core's build.board, e.g. ADAFRUIT_FEATHER_ESP32S3_NOPSRAM)
   mode     0 = the modem sleeps in PSM between syncs, 1 = it's powered off
   modem    {fw, imei, iccid}  first sync after a power-on only
-  ota      while an update is in progress: {ver, st, err, n} (OTA_STATES, OTA_ERRORS, failed attempts);
-           older firmware sent just the version string
+  ota      while an update is in progress: {ver, st, err, n} (OTA_STATES, OTA_ERRORS, failed attempts)
   wakes    one record per wake-up since the last successful sync, oldest first, with the short
            keys in WAKE_FIELDS / LTE_FIELDS / OTA_FIELDS (lte only on wake-ups that synced, oa only on
            wake-ups that tried an OTA download)
@@ -21,7 +20,8 @@ The board doesn't know its stop: the response is the payload (payload.py) for th
                 firmware and its image is uploaded (see docs/ota.md and ota_offer())
 
 Each wake record becomes a row in busboard.db (store.record_telemetry) and, when [grafana] is
-enabled, an Influx line-protocol point pushed from here, timestamped with the board's clock.
+enabled, an Influx line-protocol point pushed from here, timestamped with the board's clock. Records
+older than GRAFANA_MAX_AGE_S (the night's last one, uploaded at 04:00) stay in busboard.db only.
 """
 
 from __future__ import annotations
@@ -44,23 +44,26 @@ MAX_WAKES_PER_SYNC = 64
 # A record's own timestamp is trusted when it's within this of the server's clock
 MAX_RECORD_AGE_S = 7 * 86400
 MAX_RECORD_FUTURE_S = 300
+# Grafana Cloud rejects samples more than ~1 h older than the newest it has (HTTP 400 for the whole batch)
+GRAFANA_MAX_AGE_S = 3000
 
 WAKE_FIELDS = {
     "t": "t", "aw": "awake_ms", "wc": "wake_count", "cc": "crash_count", "bc": "brownout_count",
-    "hm": "heap_min", "rf": "refresh_ms", "dl": "download_ms", "bv": "battery_mv", "sv": "solar_mv",
+    "hm": "heap_min", "rf": "refresh_ms", "bv": "battery_mv", "sv": "solar_mv",
     "tc": "chip_temp_dc", "hc": "http_code", "si": "sync_in_s", "da": "time_since_last_update_s",
     "dr": "display_result", "dm": "display_mode", "sy": "sync_result", "rr": "reset_reason",
     "lc": "last_crash_reason", "ot": "ota_state",
 }
 LTE_FIELDS = {
-    "wk": "lte_wake_ms", "rg": "lte_register_ms", "pd": "lte_pdp_ms", "ht": "lte_http_ms", "tt": "lte_total_ms",
+    "wk": "lte_wake_ms", "rg": "lte_register_ms", "cl": "lte_cell_ms", "pd": "lte_pdp_ms", "ht": "lte_http_ms",
+    "tt": "lte_total_ms",
     "cb": "lte_cold_boot", "psm": "lte_psm", "rssi": "lte_rssi", "ber": "lte_ber", "rsrp": "lte_rsrp",
     "rsrq": "lte_rsrq", "sinr": "lte_sinr", "band": "lte_band", "cell": "lte_cell", "tac": "lte_tac",
     "op": "lte_operator", "mv": "modem_mv", "tx": "lte_bytes_tx", "rx": "lte_bytes_rx",
     "fb": "sync_failures_before", "fr": "lte_forced_resets",
 }
 OTA_FIELDS = {"wf": "ota_wifi_ms", "ws": "ota_wifi_rssi", "er": "ota_err", "dm": "ota_download_ms", "kb": "ota_kb"}
-STRING_FIELDS = {"lte_cell", "lte_tac", "lte_operator"}
+STRING_FIELDS = {"lte_cell", "lte_tac", "lte_operator"}  # kept in busboard.db, not sent to Grafana
 # Values telemetry enums take, for the dashboard
 SYNC_RESULTS = {0: "no sync", 1: "ok", 2: "modem dead", 3: "no network", 4: "no data connection",
                 5: "http failed", 6: "bad response"}
@@ -156,8 +159,7 @@ def _fields(items: list[tuple[str, object]]) -> str:
 
 
 def influx_lines(row: dict) -> list[str]:
-    """One `diagnostics` point per wake-up (field names as the old firmware sent them where they
-    still apply, so dashboards keep working) plus a `network` point for wake-ups that synced."""
+    """One `diagnostics` point per wake-up, tagged with the device and firmware."""
     ts = int(row["t"]) * 1_000_000_000
     tags = f"device={_tag(row['device'])},fw={_tag(row.get('fw', 'unknown'))}"
     # The firmware sends 0 for signal readings it couldn't get (e.g. a sync that never got a data
@@ -174,35 +176,25 @@ def influx_lines(row: dict) -> list[str]:
         ("chip_temp_c", g("chip_temp_dc", 0) / 10),
         ("display_mode", g("display_mode")), ("display_result", g("display_result")),
         ("reset_reason", g("reset_reason")), ("time_since_last_update_s", g("time_since_last_update_s")),
-        ("heap_min", g("heap_min")), ("download_ms", g("download_ms")), ("refresh_ms", g("refresh_ms")),
+        ("heap_min", g("heap_min")), ("refresh_ms", g("refresh_ms")),
         ("awake_ms", g("awake_ms")), ("http_code", g("http_code")), ("wake_count", g("wake_count")),
         ("crash_count", g("crash_count")), ("brownout_count", g("brownout_count")),
         ("last_crash_reason", g("last_crash_reason")), ("synced", g("synced")), ("sync_result", g("sync_result")),
         ("sync_in_s", g("sync_in_s")), ("ota_state", g("ota_state")), ("t_from_board", g("t_from_board")),
     ]
-    diag += [(name, g(name)) for name in LTE_FIELDS.values() if name not in STRING_FIELDS]
+    diag += [(name, g(name)) for name in LTE_FIELDS.values() if name not in STRING_FIELDS and name != "modem_mv"]
     diag += [(name, g(name)) for name in OTA_FIELDS.values()]
     if g("modem_mv") is not None:
         diag.append(("modem_v", g("modem_mv") / 1000))
     diag = [(k, int(v) if isinstance(v, float) and k not in ("solar_v", "battery_v", "chip_temp_c", "modem_v") else v)
             for k, v in diag]
-    lines = [f"diagnostics,{tags} {_fields(diag)} {ts}"]
-    if row.get("synced"):
-        net_tags = tags
-        for name, tag in (("lte_operator", "operator"), ("lte_band", "band"), ("lte_cell", "cell")):
-            if g(name) not in (None, "", 0):
-                net_tags += f",{tag}={_tag(g(name))}"
-        net = [(k, g(name)) for k, name in (("rssi", "lte_rssi"), ("rsrp", "lte_rsrp"), ("rsrq", "lte_rsrq"),
-                                             ("sinr", "lte_sinr"), ("psm", "lte_psm"), ("cold_boot", "lte_cold_boot"),
-                                             ("total_ms", "lte_total_ms"))]
-        net = [(k, int(v) if isinstance(v, float) else v) for k, v in net]
-        lines.append(f"network,{net_tags} {_fields([('connected', 1)] + net)} {ts}")
-    return lines
+    return [f"diagnostics,{tags} {_fields(diag)} {ts}"]
 
 
 class GrafanaForwarder:
     """Pushes line-protocol batches to Grafana Cloud from a background thread, so a board's sync
-    never waits on Grafana. One retry per batch; a batch that still fails is dropped and counted."""
+    never waits on Grafana. One retry per batch, unless Grafana refused it (4xx: retrying the same
+    batch can't help); a batch that still fails is dropped and counted."""
 
     def __init__(self, url: str, user: str, token: str, timeout_s: int = 10, on_error=None):
         self.url, self.auth, self.timeout_s = url, (user, token), timeout_s
@@ -212,6 +204,7 @@ class GrafanaForwarder:
         self.last_error: str | None = None
         self.sent_points = 0
         self.dropped_batches = 0
+        self.skipped_old = 0  # records too old for Grafana (still in busboard.db), see BoardRegistry.ingest
         self._thread = threading.Thread(target=self._run, name="grafana", daemon=True)
         self._thread.start()
 
@@ -230,34 +223,43 @@ class GrafanaForwarder:
     def _run(self):
         while True:
             lines = self.queue.get()
-            ok = self._send(lines) or (time.sleep(2) or self._send(lines))
-            if not ok:
+            result = self._send(lines)
+            if result == "retry":
+                time.sleep(2)
+                result = self._send(lines)
+            if result != "ok":
                 self.dropped_batches += 1
 
-    def _send(self, lines: list[str]) -> bool:
+    def _send(self, lines: list[str]) -> str:
+        """Returns "ok", "retry" (worth another try) or "refused" (Grafana said no: a 4xx)."""
         try:
             resp = httpx.post(self.url, content="\n".join(lines).encode(), auth=self.auth,
                               headers={"Content-Type": "text/plain"}, timeout=self.timeout_s)
-            resp.raise_for_status()
         except Exception as e:
-            err = f"{type(e).__name__}: {e}"
-            if err != self.last_error:
-                log.warning("grafana push failed: %s", err)
-                if self.on_error:
-                    self.on_error(err)
-            self.last_error = err
-            return False
+            self._failed(f"{type(e).__name__}: {e}")
+            return "retry"
+        if resp.status_code >= 300:
+            self._failed(f"HTTP {resp.status_code}: {resp.text.strip()[:200]}")
+            return "refused" if 400 <= resp.status_code < 500 else "retry"
         if self.last_error is not None and self.on_error:
             self.on_error(None)
         self.last_error = None
         self.last_ok = time.time()
         self.sent_points += len(lines)
-        return True
+        return "ok"
+
+    def _failed(self, err: str) -> None:
+        if err != self.last_error:
+            log.warning("grafana push failed: %s", err)
+            if self.on_error:
+                self.on_error(err)
+        self.last_error = err
 
     def status(self) -> dict:
         now = time.time()
         return {"last_ok_age_s": round(now - self.last_ok) if self.last_ok else None, "error": self.last_error,
-                "sent_points": self.sent_points, "dropped_batches": self.dropped_batches, "queued": self.queued}
+                "sent_points": self.sent_points, "dropped_batches": self.dropped_batches,
+                "skipped_old": self.skipped_old, "queued": self.queued}
 
 
 # ---- the boards ----------------------------------------------------------------
@@ -302,7 +304,9 @@ class BoardRegistry:
         rows = wake_rows(body, received_at)
         self.store.record_telemetry(rows)
         if self.grafana:
-            self.grafana.push([line for r in rows for line in influx_lines(r)])
+            fresh = [r for r in rows if received_at - r["t"] <= GRAFANA_MAX_AGE_S]
+            self.grafana.skipped_old += len(rows) - len(fresh)
+            self.grafana.push([line for r in fresh for line in influx_lines(r)])
         board.last_sync_at = received_at
         board.syncs += 1
         fw = str(body.get("fw", "unknown"))[:40]
@@ -374,7 +378,7 @@ class BoardRegistry:
         elif now >= board.cfg.ota_until:
             board.ota_blocked = "its ota_until has passed"
         elif not board.hw:
-            board.ota_blocked = "the board doesn't report its hardware (firmware from before OTA)"
+            board.ota_blocked = "the board doesn't report its hardware"
         elif meta.get("hw") != board.hw:
             board.ota_blocked = f"the image is built for {meta.get('hw')}, the board is {board.hw}"
         if board.ota_blocked:
@@ -407,12 +411,8 @@ class BoardRegistry:
 
 
 def _reported_ota(v) -> dict | None:
-    """The sync body's ota field as {ver, st, err, n}; old firmware sent just the requested version."""
-    if not v:
-        return None
-    if isinstance(v, str):
-        return {"ver": v[:31], "st": 1, "err": 0, "n": 0}
-    if not isinstance(v, dict):
+    """The sync body's ota field as {ver, st, err, n}."""
+    if not v or not isinstance(v, dict):
         return None
 
     def i(key):

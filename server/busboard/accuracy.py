@@ -5,13 +5,13 @@ each stop. Those come from the server's live observations (data/busboard.db, 30 
 available, otherwise from the archived vehicle positions (2 min resolution). Stops added to the config
 later can be evaluated on older archives too, since predictions only need the feeds.
 
-Pull the Pi's data first (data-pi/ is gitignored; don't use --delete into a copy you analyse):
-    rsync -a busbox@192.168.1.27:busboard/data/ data-pi/
+Pull the server's data first (data-vps/ is gitignored; don't use --delete into a copy you analyse):
+    rsync -a busboard@<vps>:busboard/data/ data-vps/
 
-    uv run python -m busboard.accuracy data-pi
-    uv run python -m busboard.accuracy data-pi --stop 586 --since 20261107-0600 --by src
-    uv run python -m busboard.accuracy data-pi --config other.toml   # try different settings
-    uv run python -m busboard.accuracy data-pi --rows acc.jsonl      # every scored prediction
+    uv run python -m busboard.accuracy data-vps
+    uv run python -m busboard.accuracy data-vps --stop 586 --since 20261107-0600 --by src
+    uv run python -m busboard.accuracy data-vps --config other.toml   # try different settings
+    uv run python -m busboard.accuracy data-vps --rows acc.jsonl      # every scored prediction
 """
 
 from __future__ import annotations
@@ -36,8 +36,6 @@ LEAD_BUCKETS = [(0, 2), (2, 5), (5, 10), (10, 20), (20, 40), (40, 180)]  # minut
 def load_observations(data_dir: Path) -> dict[tuple, ObservedDeparture]:
     out = {}
     db_path = data_dir / "busboard.db"
-    if not db_path.exists():
-        db_path = data_dir / "compare.db"  # a copy from before the rename
     if not db_path.exists():
         return out
     db = sqlite3.connect(db_path)

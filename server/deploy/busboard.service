@@ -1,4 +1,4 @@
-# systemd *user* unit (busbox has linger enabled, so it runs without anyone logged in).
+# systemd *user* unit (deploy.sh enables lingering, so it runs without anyone logged in).
 # Installed by deploy.sh to ~/.config/systemd/user/busboard.service
 [Unit]
 Description=Bus departure board server (GTFS -> departures for the boards, prediction logs)

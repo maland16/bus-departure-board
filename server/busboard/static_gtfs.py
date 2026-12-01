@@ -127,7 +127,7 @@ class StaticIndex:
         self.version = version
         self.missing_stop_codes = missing_stop_codes or []
         # trip_id -> (stop_sequences, departure_secs, stop indexes into stop_id_list), sorted by
-        # sequence; arrays keep this compact on the Pi
+        # sequence; arrays keep this compact in memory
         self.trip_schedules = trip_schedules or {}
         self.stop_id_list = stop_id_list or []
         self.timepoints = timepoints or {}  # trip_id -> stop_sequences where buses wait for the schedule

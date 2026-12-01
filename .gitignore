@@ -10,6 +10,7 @@ server/data/
 __pycache__/
 .pytest_cache/
 server/data-pi/
+server/data-vps/
 server/config.toml
 server/config.*.toml
 !server/config.example.toml

@@ -44,7 +44,7 @@ class RealtimeSnapshot:
     vehicle_positions_header_ts: int = 0
     trip_updates_fetched_at: float = 0
     vehicle_positions_fetched_at: float = 0
-    # Raw feed bytes, archived with each comparison so it can be replayed
+    # Raw feed bytes, archived every log_interval_s so they can be replayed
     trip_updates_raw: bytes | None = field(default=None, repr=False)
     vehicle_positions_raw: bytes | None = field(default=None, repr=False)
 

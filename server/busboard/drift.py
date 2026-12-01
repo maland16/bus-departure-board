@@ -73,7 +73,7 @@ class DriftModel:
                 self._samples[key].append((actual, lead, est - actual, dep))
 
     def warm_start(self, index: StaticIndex, rows: list[dict]) -> int:
-        """Rebuild samples from stored predictions + observed departures (CompareStore.drift_training),
+        """Rebuild samples from stored predictions + observed departures (Store.drift_training),
         so a restart doesn't lose hours of learning. Returns how many samples were added."""
         added = 0
         for r in rows:

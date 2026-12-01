@@ -311,9 +311,6 @@ def _housekeeping():
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
     events.write("startup", stops=cfg.stops)
-    migrated = await asyncio.to_thread(store.migrate_legacy)
-    if migrated:
-        events.write("store_migrated", **migrated)
     if await asyncio.to_thread(static.load_cached):
         _on_static_index(None, "startup_cache")
     await asyncio.to_thread(_static_tick)
@@ -366,6 +363,18 @@ def problems(now: float | None = None) -> list[str]:
     return out
 
 
+def board_sync_limit_s(b) -> int:
+    """How long a board can go without syncing before it's a problem: three of the intervals it was
+    last given (the idle one included), so a failed sync or two isn't."""
+    return 3 * max(cfg.boards_default_sync_interval_s, (b.last_ctl or {}).get("sync_in", 0)) + 120
+
+
+def in_service_hours(now: float) -> bool:
+    """Whether the boards are awake (they sleep overnight), in the feed's timezone: the server's own
+    clock is UTC on the VPS."""
+    return dashboard.in_service_hours(now, static.index.tz if static.index else None)
+
+
 def board_problems(now: float) -> list[str]:
     out = []
     if GRAFANA and grafana.last_error:
@@ -375,9 +384,9 @@ def board_problems(now: float) -> list[str]:
             out.append(f"Board {name} has no `stop` in config, so it gets no departures.")
         elif b.cfg.stop not in cfg.stops:
             out.append(f"Board {name} is configured for stop {b.cfg.stop}, which isn't in `stops`.")
-        if not dashboard.in_service_hours(now):
+        if not in_service_hours(now):
             continue
-        limit = 3 * max(cfg.boards_default_sync_interval_s, (b.last_ctl or {}).get("sync_in", 0)) + 120
+        limit = board_sync_limit_s(b)
         if b.last_sync_at is None:
             if now - started_at > limit:
                 out.append(f"Board {name} hasn't synced since the server started.")
@@ -414,7 +423,7 @@ async def board_sync(device: str, request: Request):
     except BadSync as e:
         raise HTTPException(400, str(e))
     board.last_request_bytes = int(request.headers.get("content-length") or 0)
-    # The stop is set here, in config, not on the board (older firmware also sent one; it's ignored)
+    # The stop is set here, in config, not on the board
     stop = board.cfg.stop
     payload = _board_payload(stop, now)
     if payload is None:
