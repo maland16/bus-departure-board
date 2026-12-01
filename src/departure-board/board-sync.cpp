@@ -54,10 +54,6 @@ RTC_DATA_ATTR static bool identitySent = false;
 static char requestBody[REQUEST_BUFFER_BYTES];
 static char responseBody[RESPONSE_BUFFER_BYTES];
 
-uint8_t consecutiveSyncFailures(void) {
-  return syncFailures;
-}
-
 bool isSyncDue(void) {
   if (!haveBoardData() || !getRTCValid()) return true;
   // nextSyncEpoch is set from the server's sync_in after a good sync, or
@@ -238,15 +234,14 @@ static bool applyResponse(size_t len) {
   data.now = doc["now"];
   data.live = doc["live"] | true;
   strlcpy(data.stop, doc["stop"] | "", sizeof(data.stop));
-  strlcpy(data.name, doc["name"] | "", sizeof(data.name));
+  // Only what's drawn is kept (the payload also has the stop's name, and each
+  // departure's scheduled time and source)
   for (JsonObject d : doc["deps"].as<JsonArray>()) {
     if (data.count >= MAX_DEPARTURES) break;
     Departure &dep = data.deps[data.count++];
     strlcpy(dep.route, d["r"] | "", sizeof(dep.route));
     strlcpy(dep.headsign, d["h"] | "", sizeof(dep.headsign));
     dep.est = d["t"] | 0u;
-    dep.sched = d["s"] | dep.est;
-    dep.src = d["src"] | 0;
   }
   setBoardData(data);
   lastDisplayUpdateEpoch = data.now;
@@ -273,8 +268,8 @@ static bool applyResponse(size_t len) {
   wakeStats.syncInApplied = (uint16_t)syncIn;
   scheduleNextSync(syncIn);
 
-  Serial.printf("Stop %s \"%s\": %u departures, live=%d, next sync in %lu s\n",
-                data.stop, data.name, data.count, data.live, (unsigned long)syncIn);
+  Serial.printf("Stop %s: %u departures, live=%d, next sync in %lu s\n",
+                data.stop, data.count, data.live, (unsigned long)syncIn);
   return true;
 }
 
@@ -337,19 +332,20 @@ bool syncWithServer(bool powerOffModem) {
   // Our own connect, so the timeout is ours rather than the library's 75 s
   Client &client = lteClient();
   int code;
+  bool connected = true;
   if (!client.connected() && !lteConnect(BOARD_SERVER_HOST, BOARD_SERVER_PORT, HTTP_CONNECT_TIMEOUT_S)) {
     Serial.printf("TCP connect to %s:%d failed\n", BOARD_SERVER_HOST, BOARD_SERVER_PORT);
     code = HTTP_ERROR_CONNECTION_FAILED;
+    connected = false;
   } else {
     code = postSync(client, requestLen, &responseLen);
   }
   lte.httpMs = millis() - httpStart;
-  wakeStats.downloadMs = lte.httpMs;
   wakeStats.httpCode = code;
-  lte.bytesTx = (uint16_t)min<size_t>(requestLen, UINT16_MAX);
+  lte.bytesTx = connected ? (uint16_t)min<size_t>(requestLen, UINT16_MAX) : 0;
   lte.bytesRx = (uint16_t)min<size_t>(responseLen, UINT16_MAX);
-  Serial.printf("POST %s -> %d (%u B up, %u B down, %u ms)\n", BOARD_SERVER_PATH, code,
-                (unsigned)requestLen, (unsigned)responseLen, lte.httpMs);
+  Serial.printf("POST %s -> %d (%u B up, %u B down, %lu ms)\n", BOARD_SERVER_PATH, code,
+                (unsigned)lte.bytesTx, (unsigned)responseLen, (unsigned long)lte.httpMs);
 
   if (code < 200 || code >= 300) {
     wakeStats.displayResult = DISPLAY_RESULT_DOWNLOAD_FAILED;

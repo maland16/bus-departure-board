@@ -11,7 +11,9 @@
 // them up. Records are complete: they're written right before deep sleep, so
 // awake_ms is the whole wake-up including the sync itself.
 // A sync normally carries 4 records (360 s at a 90 s tick); 16 leaves room for
-// two failed syncs in a row before the oldest records are overwritten.
+// two failed syncs in a row before the oldest records are overwritten. The
+// longest interval the server may ask for (SYNC_INTERVAL_MAX_S, the idle
+// interval) is sized to fit: 15 records.
 #define WAKE_LOG_SIZE (16)
 
 struct WakeRecord {
@@ -22,7 +24,6 @@ struct WakeRecord {
   uint32_t brownoutCount;
   uint32_t heapMin;
   uint16_t refreshMs;
-  uint16_t downloadMs;
   uint16_t batteryMv;
   uint16_t solarMv;
   int16_t chipTempDc;     // 0.1 C
@@ -50,7 +51,6 @@ void recordWake(void);
  */
 void wakeLogToJson(JsonArray wakes);
 
-uint8_t wakeLogCount(void);
 void wakeLogClear(void);
 
 #endif // WAKE_LOG_H

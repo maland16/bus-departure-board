@@ -21,7 +21,7 @@ static TinyGsmSim7080::GsmClientSim7080 gsmClient(modem, 0);
 // PWRKEY pulse lengths (SIM7080G hardware design guide: >= 1 s to power on,
 // >= 1.2 s to power off). The PSM wake-up pulse has to stay short of powering a
 // running modem off. On the bench (2026-11-29) 300 ms didn't wake it from PSM and
-// 1.5 s did, answering AT ~0.3 s later.
+// 1 s did; in the field the whole PSM wake-up is ~3.7-4 s.
 #define LTE_PSM_WAKE_PULSE_MS (1000)
 #define LTE_POWER_ON_PULSE_MS (1500)
 #define LTE_AT_POLL_MS (3000)        // how long we poll AT after a PSM wake-up pulse
@@ -137,7 +137,7 @@ bool lteWake(LteStats &stats) {
   if (pollAt(600)) {
     atOk("E0");
     stats.wakeMs = millis() - start;
-    Serial.printf("LTE: modem was awake (%u ms)\n", stats.wakeMs);
+    Serial.printf("LTE: modem was awake (%lu ms)\n", (unsigned long)stats.wakeMs);
     wakePath = "was already awake (answered AT with no PWRKEY pulse)";
     wakePathMs = stats.wakeMs;
     return true;
@@ -148,7 +148,7 @@ bool lteWake(LteStats &stats) {
     if (pollAt(LTE_AT_POLL_MS)) {
       atOk("E0");
       stats.wakeMs = millis() - start;
-      Serial.printf("LTE: woke from PSM (%u ms)\n", stats.wakeMs);
+      Serial.printf("LTE: woke from PSM (%lu ms)\n", (unsigned long)stats.wakeMs);
       wakePath = "woke from PSM on the PSM wake-up pulse";
       wakePathMs = stats.wakeMs;
       return true;
@@ -183,13 +183,13 @@ bool lteWake(LteStats &stats) {
     const int stat = n >= 2 ? atoi(f[1]) : -1;
     if (stat == 1 || stat == 5) {
       stats.coldBoot = false;
-      Serial.printf("LTE: woke from PSM on the power-on pulse (%u ms)\n", stats.wakeMs);
+      Serial.printf("LTE: woke from PSM on the power-on pulse (%lu ms)\n", (unsigned long)stats.wakeMs);
       wakePath = "woke from PSM on the long power-on pulse (still registered)";
       wakePathMs = stats.wakeMs;
       return true;
     }
   }
-  Serial.printf("LTE: powered on (%u ms)\n", stats.wakeMs);
+  Serial.printf("LTE: powered on (%lu ms)\n", (unsigned long)stats.wakeMs);
   wakePath = "was cold booted (power-on pulse)";
   wakePathMs = stats.wakeMs;
   return true;
@@ -216,7 +216,7 @@ static void configureModem(void) {
   atConfig("+CBANDCFG=\"CAT-M\",2,4,12,13,66,71");  // US bands Hologram roams on
   atConfig("+CGDCONT=1,\"IP\",\"" LTE_APN "\"");
   atConfig("+CNCFG=0,1,\"" LTE_APN "\"");           // the app-layer PDP uses index 0
-  atConfig("+CEREG=4");                             // registration URCs incl. PSM timers
+  atConfig("+CEREG=4");                             // +CEREG? includes TAC and cell id (its PSM timer fields aren't usable, see readPsmGrant)
   atConfig("+CEDRXS=0");                            // no eDRX, PSM only
   atConfig(LTE_CPSMS_SET);
   atConfig("+CSCLK=0");                             // no UART sleep (there's no DTR)
@@ -265,14 +265,13 @@ static void atLog(const char *cmd, uint32_t timeoutMs = 2000) {
   Serial.printf("LTE PSM: AT%s -> %s%s\n", cmd, r == 1 ? "" : (r == 2 ? "[ERROR] " : "[no reply] "), data.c_str());
 }
 
-// What we asked for vs what the network gave, and the other things that keep a modem out of PSM
+// What we asked for vs what the network gave, and the other things that keep a modem out of PSM.
+// (+CEDRXS? and +CSCON aren't supported by this modem's firmware, 1951B01SIM7080G-JC.)
 static void ltePsmReport(void) {
   atLog("+CPSMS?");     // our request (1, TAU, active time)
   atLog("+CPSMRDP");    // PSM dynamic parameters: requested vs network-granted
-  atLog("+CEDRXS?");    // eDRX request (should be off)
   atLog("+CEDRXRDP");   // eDRX as granted
   atLog("+CSCLK?");     // UART sleep setting
-  atLog("+CSCON?");     // RRC connected (1) or idle (0)
 }
 #endif
 
@@ -325,7 +324,7 @@ SyncResult lteAttach(LteStats &stats) {
   }
   stats.registerMs = millis() - start;
   if (stat != 1 && stat != 5) {
-    Serial.printf("LTE: not registered after %u ms (CEREG stat %d)\n", stats.registerMs, stat);
+    Serial.printf("LTE: not registered after %lu ms (CEREG stat %d)\n", (unsigned long)stats.registerMs, stat);
     return SYNC_NO_NETWORK;
   }
   // PSM has to be on in the modem and granted by the network
@@ -334,17 +333,18 @@ SyncResult lteAttach(LteStats &stats) {
   // Couldn't read the grant: keep the mode we're in rather than flip on a hiccup
   const bool psm = grant < 0 ? (lteMode == LTE_MODE_PSM) : (grant == 1);
   stats.psm = psm;
-  Serial.printf("LTE: registered (%s) in %u ms, PSM %s%s (network: active %ld s, TAU %ld s)\n",
-                stat == 5 ? "roaming" : "home", stats.registerMs, psm ? "granted" : "not granted",
+  Serial.printf("LTE: registered (%s) in %lu ms, PSM %s%s (network: active %ld s, TAU %ld s)\n",
+                stat == 5 ? "roaming" : "home", (unsigned long)stats.registerMs, psm ? "granted" : "not granted",
                 psmOn ? "" : " (off in the modem)", nwActiveS, nwTauS);
 #ifdef LTE_PSM_DEBUG
   ltePsmReport();
 #endif
 
   // After a cold boot too: registration can come back before the radio has the
-  // cell's signal (bench: +CPSI band 1/RSSI 125 and a 4 s TCP connect)
-  const uint32_t cellMs = waitForCell();
-  Serial.printf("LTE: on a cell after %u ms\n", cellMs);
+  // cell's signal (bench: +CPSI band 1/RSSI 125 and a 4 s TCP connect). Carries
+  // on after LTE_CELL_WAIT_MS without one; lte_cell_ms shows how often that happens.
+  stats.cellMs = waitForCell();
+  Serial.printf("LTE: on a cell after %lu ms\n", (unsigned long)stats.cellMs);
 
   // Which mode we'll leave the modem in afterwards
   const LteMode wanted = psm ? LTE_MODE_PSM : LTE_MODE_POWER_CYCLE;
@@ -370,10 +370,10 @@ SyncResult lteAttach(LteStats &stats) {
   }
   stats.pdpMs = millis() - start;
   if (!active) {
-    Serial.printf("LTE: no data connection after %u ms\n", stats.pdpMs);
+    Serial.printf("LTE: no data connection after %lu ms\n", (unsigned long)stats.pdpMs);
     return SYNC_NO_PDP;
   }
-  Serial.printf("LTE: data connection up (%u ms): %s\n", stats.pdpMs, line);
+  Serial.printf("LTE: data connection up (%lu ms): %s\n", (unsigned long)stats.pdpMs, line);
   return SYNC_OK;
 }
 
@@ -501,7 +501,6 @@ static void ltePsmWatch(void) {
   // Repeated here: the copy printed after attaching usually goes out before the
   // host has the USB port open again and is lost
   ltePsmReport();
-  atLog("+CSCON=1");       // URC +CSCON: <0 idle | 1 connected> on RRC changes (not on all firmware)
   atLog("+CPSMSTATUS=1");  // URC "ENTER PSM" when it goes in
   const uint32_t start = millis();
   bool entered = false;

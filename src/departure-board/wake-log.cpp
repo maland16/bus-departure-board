@@ -29,7 +29,6 @@ void recordWake(void) {
   r.brownoutCount = resetStats.brownoutCount;
   r.heapMin = ESP.getMinFreeHeap();
   r.refreshMs = (uint16_t)min<uint32_t>(wakeStats.refreshMs, UINT16_MAX);
-  r.downloadMs = (uint16_t)min<uint32_t>(wakeStats.downloadMs, UINT16_MAX);
   r.batteryMv = (uint16_t)(sane(getBatteryVoltage()) * 1000.0f);
   r.solarMv = (uint16_t)(sane(getSolarVoltage()) * 1000.0f);
   r.chipTempDc = (int16_t)(sane(temperatureRead()) * 10.0f);
@@ -67,7 +66,6 @@ void wakeLogToJson(JsonArray wakes) {
     w["bc"] = r.brownoutCount;
     w["hm"] = r.heapMin;
     w["rf"] = r.refreshMs;
-    w["dl"] = r.downloadMs;
     w["bv"] = r.batteryMv;
     w["sv"] = r.solarMv;
     w["tc"] = r.chipTempDc;
@@ -85,6 +83,7 @@ void wakeLogToJson(JsonArray wakes) {
       JsonObject lte = w["lte"].to<JsonObject>();
       lte["wk"] = l.wakeMs;
       lte["rg"] = l.registerMs;
+      lte["cl"] = l.cellMs;
       lte["pd"] = l.pdpMs;
       lte["ht"] = l.httpMs;
       lte["tt"] = l.totalMs;
@@ -114,10 +113,6 @@ void wakeLogToJson(JsonArray wakes) {
       oa["kb"] = r.ota.kb;
     }
   }
-}
-
-uint8_t wakeLogCount(void) {
-  return wakeLogUsed;
 }
 
 void wakeLogClear(void) {

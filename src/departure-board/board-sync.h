@@ -3,9 +3,12 @@
 
 #include <Arduino.h>
 
-// Bounds on how long the server may tell us to wait before the next sync
+// Bounds on how long the server may tell us to wait before the next sync. The
+// longest is (WAKE_LOG_SIZE - 1) 90 s wake-ups, so a sync never has more
+// records waiting than the wake log holds, and with one 6 min retry after it
+// (1350 + 360 s) the departures still don't reach DISPLAY_STALE_SECONDS (30 min).
 #define SYNC_INTERVAL_MIN_S (90)
-#define SYNC_INTERVAL_MAX_S (30 * 60)
+#define SYNC_INTERVAL_MAX_S (15 * 90)
 
 /**
  * @brief One LTE session with the board server: upload the buffered wake-up
@@ -29,10 +32,5 @@ bool syncOverWifi(void);
  * next-sync time has passed, or the failure backoff allows another try.
  */
 bool isSyncDue(void);
-
-/**
- * @brief Syncs in a row that have failed (0 after a good one).
- */
-uint8_t consecutiveSyncFailures(void);
 
 #endif // BOARD_SYNC_H

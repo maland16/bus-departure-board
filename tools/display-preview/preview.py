@@ -67,9 +67,9 @@ def main():
         (BUILD / "payload.json").write_text(json.dumps(payload, indent=1))
 
     now = a.at or payload["now"]
-    lines = [f"{now} {int(payload.get('live', True))} {int(a.clock)} {payload['stop']}", payload["name"]]
+    lines = [f"{now} {int(payload.get('live', True))} {int(a.clock)} {payload['stop']}"]
     for d in payload["deps"]:
-        lines.append("\t".join(str(x) for x in (d["r"], d["h"], d["t"], d.get("s", d["t"]), d.get("src", 0))))
+        lines.append("\t".join(str(x) for x in (d["r"], d["h"], d["t"])))
 
     exe = build()
     pbm = BUILD / "board.pbm"

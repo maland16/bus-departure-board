@@ -24,7 +24,7 @@
 // Build with -DLTE_PSM_DEBUG to find out whether the modem really goes into PSM:
 // the PSM/eDRX settings and network grant are logged after attaching, and after
 // a sync the board stays awake (up to LTE_PSM_WATCH_MS, before deep sleep) logging
-// the modem's RRC (+CSCON) and "ENTER PSM" (+CPSMSTATUS) URCs. Bench use only.
+// the modem's URCs until "ENTER PSM" (+CPSMSTATUS). Bench use only.
 // #define LTE_PSM_DEBUG
 #define LTE_PSM_WATCH_MS (90000)
 

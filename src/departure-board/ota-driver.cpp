@@ -344,8 +344,8 @@ static OtaError joinWifi(OtaAttemptStats &stats) {
   WiFi.scanDelete();
   esp_task_wdt_reset();
   if (best < 0) {
-    stats.wifiMs = (uint16_t)(millis() - start);
-    Serial.printf("OTA: no known WiFi among %d networks (%u ms)\n", found, stats.wifiMs);
+    stats.wifiMs = millis() - start;
+    Serial.printf("OTA: no known WiFi among %d networks (%lu ms)\n", found, (unsigned long)stats.wifiMs);
     return OTA_ERR_NO_WIFI;
   }
 
@@ -357,12 +357,12 @@ static OtaError joinWifi(OtaAttemptStats &stats) {
     esp_task_wdt_reset();
     delay(100);
   }
-  stats.wifiMs = (uint16_t)min<uint32_t>(millis() - start, UINT16_MAX);
+  stats.wifiMs = millis() - start;
   if (WiFi.status() != WL_CONNECTED) {
     Serial.printf("OTA: couldn't join (status %d)\n", (int)WiFi.status());
     return OTA_ERR_WIFI_JOIN;
   }
-  Serial.printf("OTA: joined, IP %s (%u ms)\n", WiFi.localIP().toString().c_str(), stats.wifiMs);
+  Serial.printf("OTA: joined, IP %s (%lu ms)\n", WiFi.localIP().toString().c_str(), (unsigned long)stats.wifiMs);
   return OTA_ERR_NONE;
 }
 
@@ -441,7 +441,7 @@ static OtaError download(OtaAttemptStats &stats) {
   mbedtls_sha256_finish(&sha, digest);
   mbedtls_sha256_free(&sha);
   http.end();
-  stats.downloadMs = (uint16_t)min<uint32_t>(millis() - start, UINT16_MAX);
+  stats.downloadMs = millis() - start;
   stats.kb = (uint16_t)(got / 1024);
 
   if (err == OTA_ERR_NONE && got != rec.size) err = OTA_ERR_SIZE;
@@ -459,7 +459,7 @@ static OtaError download(OtaAttemptStats &stats) {
     Serial.printf("OTA: Update.end: %s\n", Update.errorString());
     return OTA_ERR_FLASH;
   }
-  Serial.printf("OTA: %lu B in %u ms, sha256 ok\n", (unsigned long)got, stats.downloadMs);
+  Serial.printf("OTA: %lu B in %lu ms, sha256 ok\n", (unsigned long)got, (unsigned long)stats.downloadMs);
   return OTA_ERR_NONE;
 }
 

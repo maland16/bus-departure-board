@@ -1,6 +1,5 @@
 #include "display-driver.h"
 
-#include <ArduinoJson.h>
 #include <Preferences.h>
 #include <esp_rom_crc.h>
 
@@ -66,10 +65,6 @@ void initDisplayDriver()
 
 bool haveBoardData(void) {
   return board.now != 0;
-}
-
-uint32_t boardDataEpoch(void) {
-  return board.now;
 }
 
 // The stop is configured on the server and arrives with every payload. The
@@ -201,8 +196,8 @@ static void buildScreen(Screen &s, uint32_t now, bool clockTimesOnly) {
     fitText(r.headsign, sizeof(r.headsign), display.width() - 2 * MARGIN);
   }
 
-  // Times are shown the same whatever their source (src): measured against
-  // actual departures, estimates from another stop were as good as predictions
+  // Times are shown the same whatever their source: measured against actual
+  // departures, estimates from another stop were as good as predictions
   if (!board.live) strlcpy(s.footer, "Schedule only - live tracking down", sizeof(s.footer));
 }
 

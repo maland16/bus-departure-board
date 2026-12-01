@@ -1,8 +1,7 @@
 // Draws the board with the firmware's own display-driver.cpp on a PC and writes
 // the portrait screen (480x800) as a PBM. Input on stdin, from preview.py:
 //   line 1: now live clock_times_only stop
-//   line 2: stop name
-//   then per departure: route \t headsign \t est \t sched \t src
+//   then per departure: route \t headsign \t est
 #include <time.h>
 #include <Arduino.h>
 #include "display-driver.h"
@@ -30,16 +29,14 @@ int main(int argc, char **argv) {
   unsigned long now; int live, clockOnly; char line[256];
   if (!fgets(line, sizeof line, stdin) || sscanf(line, "%lu %d %d %7s", &now, &live, &clockOnly, b.stop) != 4) return 1;
   b.now = now; b.live = live;
-  if (!fgets(line, sizeof line, stdin)) return 1;
-  chomp(line); strlcpy(b.name, line, sizeof b.name);
   while (b.count < MAX_DEPARTURES && fgets(line, sizeof line, stdin)) {
     chomp(line);
     Departure &d = b.deps[b.count];
-    char *f[5]; int n = 0; char *save;
-    for (char *t = strtok_r(line, "\t", &save); t && n < 5; t = strtok_r(nullptr, "\t", &save)) f[n++] = t;
-    if (n != 5) continue;
+    char *f[3]; int n = 0; char *save;
+    for (char *t = strtok_r(line, "\t", &save); t && n < 3; t = strtok_r(nullptr, "\t", &save)) f[n++] = t;
+    if (n != 3) continue;
     strlcpy(d.route, f[0], sizeof d.route); strlcpy(d.headsign, f[1], sizeof d.headsign);
-    d.est = strtoul(f[2], 0, 10); d.sched = strtoul(f[3], 0, 10); d.src = atoi(f[4]);
+    d.est = strtoul(f[2], 0, 10);
     b.count++;
   }
 

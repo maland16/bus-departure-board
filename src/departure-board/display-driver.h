@@ -7,19 +7,18 @@
 // can keep counting down on its own clock between syncs ----
 #define MAX_DEPARTURES (12) // the server sends up to 12
 
+// Only what's drawn: the payload's stop name, scheduled times and sources
+// aren't kept (times are shown the same whatever their source)
 struct Departure {
   char route[8];     // e.g. "4", "24A", "BRZ"
   char headsign[40];
   uint32_t est;      // estimated departure, epoch s
-  uint32_t sched;    // scheduled departure, epoch s
-  uint8_t src;       // 2 predicted for this stop, 1 estimated from another stop, 0 schedule only
 };
 
 struct BoardData {
   uint32_t now;      // when the server generated it (epoch s), 0 = no data yet
   bool live;         // false = GP Metro's realtime feed is down, every time is the schedule
   char stop[8];
-  char name[40];
   uint8_t count;
   Departure deps[MAX_DEPARTURES];
 };
@@ -46,11 +45,6 @@ const char *lastStopCode(void);
  * @brief Whether there are departures to draw (from this or an earlier wake-up).
  */
 bool haveBoardData(void);
-
-/**
- * @brief When the server generated the departures we have (epoch s).
- */
-uint32_t boardDataEpoch(void);
 
 /**
  * @brief Draw the departures, counting down from the current time. With

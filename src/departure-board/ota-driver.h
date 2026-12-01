@@ -57,7 +57,7 @@ void otaBoot(void);
 
 /**
  * @brief This is a new image's first boot: it must complete an LTE sync before
- * anything else (no low-battery or night-time sleep), then call otaConfirm().
+ * anything else (no low-battery or night-time sleep), then call otaConfirmAfterSync().
  */
 bool otaConfirming(void);
 
