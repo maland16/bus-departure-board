@@ -114,7 +114,7 @@ Written only when something changes.
 | 5 | Size doesn't match `ctl.ota.size` | Yes |
 | 6 | SHA-256 doesn't match `ctl.ota.sha256` | Yes |
 | 7 | Flash write / `Update` error | Yes |
-| 8 | Download took longer than its budget (180 s; ~45 s is typical for 1.1 MB) | Yes |
+| 8 | Download took longer than its budget (180 s; 1.1 MB takes ~45 s on home WiFi, ~1 min on a phone hotspot) | Yes |
 | 9 | Built for other hardware (`hw` mismatch) | No (refused outright) |
 | 10 | The new image couldn't sync, so it rolled back | Rolls back |
 | 11 | The new image reset before confirming (bootloader rollback) | Rolls back |
@@ -154,8 +154,7 @@ Sync request body (`board-sync.cpp`), new and changed fields:
  "ota":{"ver":"def5678","st":1,"err":1,"n":0}, ...}
 ```
 
-`hw` is the core's `build.board` (`ARDUINO_BOARD`). `ota` is present while the state isn't 0. Older firmware sent
-`ota` as just the version string, and the server accepts both.
+`hw` is the core's `build.board` (`ARDUINO_BOARD`). `ota` is present while the state isn't 0.
 
 `ctl.ota` in the response, or `null`:
 

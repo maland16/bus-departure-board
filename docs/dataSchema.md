@@ -1,15 +1,3 @@
-
-### Data downstream to ESP32
-- Recent & Upcoming departures (Route #, deviation from schedule, est arrival time)
-- Service Alerts
-- optional text? Relevant city info?
-
-### Data upstream from ESP32
-- Battery voltage (SOC estimate?)
-- Solar input voltage (could do current too as a stretch)
-- Temperature (battery temp, external temp?)
-- Timestamp of last update
-
 ## Telemetry reference
 
 Every wake-up is recorded on the board (`src/departure-board/wake-log.cpp`, RTC memory, up to 16 records) and uploaded
@@ -19,8 +7,12 @@ record in `busboard.db` (`telemetry` table) and, when `[grafana]` is enabled, fo
 uncommitted changes, `unknown` if `tools/update-git-version.sh` hasn't been run), timestamped with the board's clock.
 So telemetry arrives about one sync (6 min) late, but nothing is lost while the board can't reach the server.
 
-The request uses short keys to keep the cellular payload small; the mapping is `WAKE_FIELDS` / `LTE_FIELDS` in
-`boards.py`. Full names:
+Records more than 50 min old when they arrive aren't forwarded, because Grafana Cloud rejects samples that old: in
+practice that's the night's last wake-up (23:00), which goes up with the 04:00 sync. They're still in `busboard.db`;
+`/health` counts them (`grafana.skipped_old`).
+
+The request uses short keys to keep the cellular payload small; the mapping is `WAKE_FIELDS` / `LTE_FIELDS` /
+`OTA_FIELDS` in `boards.py`. Full names:
 
 | Field | Meaning |
 | - | - |
@@ -33,7 +25,7 @@ The request uses short keys to keep the cellular payload small; the mapping is `
 | `http_code` | Status of the sync request (negative = transport error, 0 = no sync) (`hc`) |
 | `sync_in_s` | The interval the server asked for in that sync (`si`) |
 | `time_since_last_update_s` | Age of the departures the board has: seconds since the server generated them (`da`) |
-| `download_ms`, `refresh_ms` | The HTTP exchange / the e-paper refresh this wake-up (0 = skipped) (`dl`, `rf`) |
+| `refresh_ms` | The e-paper refresh this wake-up (0 = skipped) (`rf`) |
 | `awake_ms` | The whole wake-up, boot to deep sleep (`aw`) |
 | `wake_count` | Boots since power-on. Dropping back to a low number means power was lost (`wc`) |
 | `crash_count`, `last_crash_reason` | Panics/watchdog resets since power-on, and the `reset_reason` value of the latest one (`cc`, `lc`) |
@@ -48,15 +40,17 @@ LTE fields, on wake-ups that synced (the `lte` object in the request):
 | Field | Meaning |
 | - | - |
 | `lte_wake_ms` | PWRKEY pulse (or power-on) until the modem answered `AT` (`wk`) |
-| `lte_register_ms`, `lte_pdp_ms` | Until registered on the network / until the data connection was up (`rg`, `pd`) |
+| `lte_register_ms` | Until registered on the network (`rg`) |
+| `lte_cell_ms` | After registering, until `AT+CSQ` showed the cell's signal; it gives up and carries on at 15 s (`cl`) |
+| `lte_pdp_ms` | Until the data connection was up (`pd`) |
 | `lte_http_ms`, `lte_total_ms` | The HTTP exchange / the whole modem session (`ht`, `tt`) |
 | `lte_cold_boot` | 1 when the modem had to be powered on rather than woken from PSM (`cb`) |
 | `lte_psm` | 1 when the network granted power saving mode (`psm`) |
-| `lte_rssi`, `lte_ber` | From `AT+CSQ` (dBm, bit error rate index) (`rssi`, `ber`) |
+| `lte_rssi`, `lte_ber` | From `AT+CSQ` (dBm, bit error rate index; always 99, "unknown", on LTE-M) (`rssi`, `ber`) |
 | `lte_rsrp`, `lte_rsrq`, `lte_sinr`, `lte_band` | From `AT+CPSI?` (dBm, dB, dB, LTE band) (`rsrp`, `rsrq`, `sinr`, `band`) |
-| `lte_operator`, `lte_cell`, `lte_tac` | MCC+MNC, cell id, tracking area (strings; tags on the `network` measurement) (`op`, `cell`, `tac`) |
+| `lte_operator`, `lte_cell`, `lte_tac` | MCC+MNC, cell id, tracking area (strings: in `busboard.db` only, not Grafana) (`op`, `cell`, `tac`) |
 | `modem_v` | The modem's own supply reading, `AT+CBC` (sent as mV, `mv`) |
-| `lte_bytes_tx`, `lte_bytes_rx` | Request and response sizes (`tx`, `rx`) |
+| `lte_bytes_tx`, `lte_bytes_rx` | Request and response sizes (`tx` is 0 when the TCP connect failed) (`tx`, `rx`) |
 | `sync_failures_before` | Syncs in a row that failed before this one (`fb`) |
 | `lte_forced_resets` | Modem cold boots forced by repeated failures since power-on (`fr`) |
 
@@ -68,11 +62,13 @@ OTA fields, on wake-ups that tried an OTA download over WiFi (the `oa` object, [
 | `ota_wifi_ms`, `ota_wifi_rssi` | WiFi scan + join time, and the joined network's RSSI in dBm (0 = none found) (`wf`, `ws`) |
 | `ota_download_ms`, `ota_kb` | The image download, and how much of it arrived (`dm`, `kb`) |
 
-A second `network` measurement is written for wake-ups that synced, tagged with `operator`, `band` and `cell`, with
-`rssi`, `rsrp`, `rsrq`, `sinr`, `psm`, `cold_boot` and `total_ms` fields.
-
 **`display_mode`**: 0 none, 1 live data, 2 night time (no longer used), 3 unavailable (low battery or stale data)
 
-**`display_result`**: 0 not attempted (no sync this wake-up or night time), 1 refreshed, 2 unchanged (refresh skipped), 3 sync failed, 4 bad data from server. After a failed sync (3 or 4) the board still redraws from the last departures it has, which shows up in `refresh_ms`.
+**`display_result`**: 0 departures not drawn (none yet, the unavailable screen, a wake-up that rebooted into an OTA image) or drawn before that wake-up's sync (the night's last one), 1 refreshed, 2 unchanged (refresh skipped), 3 the sync's HTTP request failed, 4 bad data from server. After a failed sync (3 or 4) the board still redraws from the last departures it has, which shows up in `refresh_ms`. Syncs that failed before the HTTP request (modem, network, data connection) show 1 or 2 here; `sync_result` says why.
 
-The WiFi-era fields (`rssi`, `wifi_connect_ms`, `wifi_failures_before_connect`, `prev_awake_ms`, the `ssid` tag) are gone.
+Times are 32-bit on the board since 2026-12-01; before that `lte_*_ms` wrapped past 65.5 s (a 72 s failed session
+read 6293) and `ota_download_ms` stopped at 65535.
+
+Gone: the WiFi-era fields (`rssi`, `wifi_connect_ms`, `wifi_failures_before_connect`, `prev_awake_ms`, the `ssid`
+tag); `download_ms` (it was always `lte_http_ms`), `modem_mv` in Grafana (`modem_v` is the same reading) and the
+`network` measurement (it repeated the `lte_*` fields), all three since 2026-12-01.

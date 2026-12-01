@@ -36,8 +36,8 @@ A Good Display GDEM075T41WT: a 7.5", 800x480 black/white e-paper panel rated for
     - Advantages: LoRa has far better range and probably better reliability, and there's only one bridge to the internet instead of one on each ESP32. This solution might also be more scalable, though I'm not super familir with the scalability of LoRa used for this purpose
     - Disadvantages: Requires working around bandwith limitations (no photos sent to displays), and requires a gateway to bridge LoRa -> HTTPS. Also requires getting and using specialized LoRa hardware
 - Cellular [ Selected for version 2: SIM7080G LTE-M module + Hologram SIM ]
-    - Advantages: Reliability, range, throughput (can still do bitmaps). This is what the commercially available products use.
-    - Disadvantages: Cost (hardware, subscription), power consumption. Mitigated by syncing every few minutes and keeping the modem in PSM in between; ~20 MB/month.
+    - Advantages: Reliability, range, throughput. This is what the commercially available products use.
+    - Disadvantages: Cost (hardware, subscription), power consumption. Mitigated by syncing every few minutes and keeping the modem in PSM in between; ~15-20 MB/month.
 - A secret fourth thing??
 
 ### Arduino/ESP32 Libraries
@@ -52,4 +52,4 @@ A Good Display GDEM075T41WT: a 7.5", 800x480 black/white e-paper panel rated for
     - Attach all other bits to the backplane so it can be swapped out easily if needed
 - ~~Cellular connectivity~~ (done, see docs/lte.md)
 - Use [powerfeather ESP32](https://powerfeather.dev/)
-- OTA updates, versioning (groundwork in place: see docs/ota.md)
+- ~~OTA updates, versioning~~ (done: over a local WiFi network, see docs/ota.md)
