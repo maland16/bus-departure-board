@@ -136,13 +136,18 @@ void setup() {
   // The clock is set from each sync, so on a wake-up this is the time kept by
   // the RTC through deep sleep. If we have a good time and it's night, do a
   // last sync (telemetry) and sleep until morning.
+  bool syncedForNight = false;
   if (getRTCValid() && isNightTime() && !otaConfirming()) {
     nightTimeSleepHelper();
-    // this^ call puts us to sleep for the night, so nothing below is reached
+    // this^ call puts us to sleep for the night; it only returns if its sync
+    // ran past the wake-up hour, and then this is a day wake-up that has synced
+    syncedForNight = true;
   }
 
   // Battery is good, and it's day time: sync if it's time, then display the upcoming busses!
-  const bool syncing = isSyncDue() || otaConfirming();
+  // (Not again right after the night sync: it scheduled the next one, or the
+  // retry if it failed.)
+  const bool syncing = !syncedForNight && (isSyncDue() || otaConfirming());
   if (syncing) {
     const bool fresh = syncWithServer(false);
     otaConfirmAfterSync(fresh); // only acts on a new image's first boot; may roll back
@@ -155,7 +160,7 @@ void setup() {
   // An OTA download over WiFi, only once the screen is up to date and only on
   // wake-ups that left the modem alone (LTE and WiFi bursts together on the
   // 3.3 V rail risk a brownout)
-  if (!syncing) {
+  if (!syncing && !syncedForNight) {
     otaRun();
   }
 
@@ -184,6 +189,8 @@ void lowBatteryHelper(void) {
   deepSleepForSeconds(30 * 60);
 }
 
+// Sleeps until the wake-up hour, unless the sync it does first runs past it:
+// then it returns and the caller carries on with a day wake-up
 void nightTimeSleepHelper(void) {
   Serial.println("It's night time! Sleeping until the wake-up hour.");
 
@@ -197,20 +204,25 @@ void nightTimeSleepHelper(void) {
   // would still have it waking for periodic updates all night
   syncWithServer(true);
 
+  // The sync takes 10-20 s and sets the clock from the server, so it can end
+  // past the wake-up hour: a wake-up that boots just before it, or an RTC that
+  // ran fast overnight and was set back (2026-12-01: 144 s fast after 5 h in the
+  // cold, so the 2nd wake-up booted at 03:59:51 and the sync ended at 04:00:0x).
+  // Sleeping "until the wake-up hour" from there meant until tomorrow's, 24 h.
+  // It's morning, so carry on as a day wake-up instead.
+  if (!isNightTime()) {
+    Serial.println("The night sync ran past the wake-up hour; carrying on as a day wake-up");
+    return;
+  }
+
   const int currentMinuteOfDay = (rtc.getHour(true) * 60) + rtc.getMinute();
   const int wakeMinuteOfDay = (WAKE_UP_TIME_HOUR * 60);
 
-  int minutesUntilWake = 0;
-
-  if (currentMinuteOfDay >= wakeMinuteOfDay) {
-    minutesUntilWake = (24 * 60 - currentMinuteOfDay) + wakeMinuteOfDay;
-  } else {
-    minutesUntilWake = wakeMinuteOfDay - currentMinuteOfDay;
-  }
-
-  if (minutesUntilWake <= 0) {
-    minutesUntilWake = 1;
-  }
+  // Still night: either after midnight (before the wake-up hour) or before it
+  // (after the sleep hour)
+  const int minutesUntilWake = currentMinuteOfDay < wakeMinuteOfDay
+                                   ? wakeMinuteOfDay - currentMinuteOfDay
+                                   : (24 * 60 - currentMinuteOfDay) + wakeMinuteOfDay;
 
   Serial.printf("Sleeping for %d minute(s) until %02d:00\n", minutesUntilWake, WAKE_UP_TIME_HOUR);
   deepSleepForSeconds((uint32_t)minutesUntilWake * 60);
