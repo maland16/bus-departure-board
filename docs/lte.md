@@ -26,8 +26,10 @@ and GNSS (unused). Nano SIM slot on the module.
 ## What a sync does
 
 1. `lteWake()`: try `AT` (the modem may be awake), then a 1 s PWRKEY pulse (`LTE_PSM_WAKE_PULSE_MS`, wakes it from
-   PSM; 300 ms was too short on the bench), then a 1.5 s pulse (power-on). A pulse over 1.2 s on a running modem would
-   power it *off*, which is why the shorter pulse comes first. The long pulse wakes a modem in PSM too; if the modem is
+   PSM; 300 ms was too short on the bench) and up to 8 s for an answer (`LTE_AT_POLL_MS`), then a 1.5 s pulse
+   (power-on). A pulse over 1.2 s on a running modem would power it *off*, which is why the shorter pulse comes first,
+   and why the wait after it is long: with 3 s, a modem that was slow to answer got the long pulse, and those syncs all
+   failed (`lte_wake_ms` ≥ 7000 in telemetry). The long pulse wakes a modem in PSM too; if the modem is
    still registered afterwards it counts as a PSM wake, not a cold boot, so the configuration isn't rewritten
    (re-sending the band/mode settings makes a registered modem search for the network again).
 2. `lteAttach()`: after a cold boot, write the configuration (below); wait for `+CEREG` 1/5 (60 s, or 180 s the first

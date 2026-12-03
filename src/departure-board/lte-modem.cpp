@@ -24,7 +24,13 @@ static TinyGsmSim7080::GsmClientSim7080 gsmClient(modem, 0);
 // 1 s did; in the field the whole PSM wake-up is ~3.7-4 s.
 #define LTE_PSM_WAKE_PULSE_MS (1000)
 #define LTE_POWER_ON_PULSE_MS (1500)
-#define LTE_AT_POLL_MS (3000)        // how long we poll AT after a PSM wake-up pulse
+// How long we poll AT after the PSM wake-up pulse before trying the long one.
+// It usually answers 2.1-2.4 s after the pulse, but some wake-ups take longer than
+// 3 s (the old value), and the 1.5 s pulse then reaches a modem that is already
+// on: a pulse over 1.2 s powers it off. Every one of those syncs failed (12-02/03
+// telemetry: 9 of 9, as no data connection, a dead HTTP exchange, or a 60 s
+// registration timeout), and the next sync had to register from scratch.
+#define LTE_AT_POLL_MS (8000)
 #define LTE_BOOT_WAIT_MS (15000)     // how long we poll AT after a power-on pulse
 #define LTE_REGISTER_TIMEOUT_MS (60000)
 #define LTE_FIRST_REGISTER_TIMEOUT_MS (180000) // the first attach on a new SIM/site can scan every band
