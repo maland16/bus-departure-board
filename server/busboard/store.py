@@ -45,6 +45,13 @@ CREATE TABLE IF NOT EXISTS telemetry (
 CREATE INDEX IF NOT EXISTS telemetry_device_t ON telemetry(device, t);
 """
 
+# A board re-sends its records when it didn't get the sync's response, even if the server stored them:
+# one row per (device, t, wake_count). Earlier databases may already hold duplicates, so they go first.
+TELEMETRY_DEDUPE = """
+DELETE FROM telemetry WHERE rowid NOT IN (SELECT MIN(rowid) FROM telemetry GROUP BY device, t, wake_count);
+CREATE UNIQUE INDEX telemetry_record ON telemetry(device, t, wake_count);
+"""
+
 # Departure fields stored as-is (the rest of the columns are filled in by record_predictions)
 DEPARTURE_COLUMNS = [
     "service_date", "trip_id", "stop_sequence", "route", "sched", "est", "src", "drift_s", "timepoint_wait_s",
@@ -71,6 +78,9 @@ class Store:
             self._db.execute("PRAGMA synchronous = NORMAL")  # WAL keeps this safe across power cuts
             self._db.execute("PRAGMA journal_size_limit = 67108864")  # don't leave a huge WAL behind (64 MB)
             self._db.executescript(SCHEMA)
+            if not self._db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'telemetry_record'").fetchone():
+                self._db.executescript(TELEMETRY_DEDUPE)
             self._db.commit()
 
     # ---- writing
@@ -102,16 +112,18 @@ class Store:
                  for o in departures],
             )
 
-    def record_telemetry(self, rows: list[dict]) -> None:
-        """rows: expanded wake records from boards.wake_rows()."""
-        if not rows:
-            return
-        values = [tuple([r.get(c) for c in TELEMETRY_COLUMNS[:-1]] + [json.dumps(r, separators=(",", ":"))])
-                  for r in rows]
+    def record_telemetry(self, rows: list[dict]) -> list[dict]:
+        """rows: expanded wake records from boards.wake_rows(). Returns the ones that were new: a board
+        that missed a sync's response sends the same records again."""
+        sql = (f"INSERT OR IGNORE INTO telemetry ({','.join(TELEMETRY_COLUMNS)})"
+               f" VALUES ({','.join('?' * len(TELEMETRY_COLUMNS))})")
+        new = []
         with self._lock, self._db:
-            self._db.executemany(
-                f"INSERT INTO telemetry ({','.join(TELEMETRY_COLUMNS)}) VALUES ({','.join('?' * len(TELEMETRY_COLUMNS))})",
-                values)
+            for r in rows:
+                values = [r.get(c) for c in TELEMETRY_COLUMNS[:-1]] + [json.dumps(r, separators=(",", ":"))]
+                if self._db.execute(sql, values).rowcount:
+                    new.append(r)
+        return new
 
     def prune(self, retention_days: int) -> None:
         cutoff = int(time.time()) - retention_days * 86400

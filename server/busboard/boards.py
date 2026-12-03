@@ -302,10 +302,10 @@ class BoardRegistry:
         """Store (and forward) the wake records of one sync; returns the expanded rows."""
         board = self.boards[device]
         rows = wake_rows(body, received_at)
-        self.store.record_telemetry(rows)
+        new = self.store.record_telemetry(rows)  # re-sent records aren't stored or forwarded twice
         if self.grafana:
-            fresh = [r for r in rows if received_at - r["t"] <= GRAFANA_MAX_AGE_S]
-            self.grafana.skipped_old += len(rows) - len(fresh)
+            fresh = [r for r in new if received_at - r["t"] <= GRAFANA_MAX_AGE_S]
+            self.grafana.skipped_old += len(new) - len(fresh)
             self.grafana.push([line for r in fresh for line in influx_lines(r)])
         board.last_sync_at = received_at
         board.syncs += 1

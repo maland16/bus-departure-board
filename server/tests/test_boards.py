@@ -146,6 +146,51 @@ def test_store_telemetry(tmp_path):
     assert store.latest_telemetry(DEVICE) is None
 
 
+
+def test_resent_records_are_stored_and_forwarded_once(tmp_path):
+    # The server stored a sync but the board never got the response (12-02 15:39): the next sync
+    # carries the same records again, plus the newer ones
+    class Grafana:
+        def __init__(self):
+            self.lines, self.skipped_old = [], 0
+
+        def push(self, lines):
+            self.lines += lines
+
+    class Events:
+        def write(self, *a, **kw):
+            pass
+
+    grafana, store = Grafana(), Store(tmp_path / "busboard.db")
+    reg = BoardRegistry(load_config(EXAMPLE_CONFIG), store, Events(), grafana)
+    now = int(_time.time())
+    first = [wake(now - 270, wc=10, synced=True), wake(now - 180, wc=11)]
+    reg.ingest(DEVICE, sync_body(first), now - 170)
+    sent = len(grafana.lines)
+    reg.ingest(DEVICE, sync_body(first + [wake(now - 90, wc=12), wake(now, wc=13, synced=True)]), now)
+    assert store.telemetry_counts_since(0)[DEVICE]["wakes"] == 4
+    assert len(grafana.lines) - sent == 2
+    # The same wake count at another time (power was lost in between) is a different record
+    reg.ingest(DEVICE, sync_body([wake(now + 90, wc=10)]), now + 95)
+    assert store.telemetry_counts_since(0)[DEVICE]["wakes"] == 5
+
+
+def test_existing_duplicates_are_removed(tmp_path):
+    import sqlite3
+    path = tmp_path / "busboard.db"
+    Store(path)
+    db = sqlite3.connect(path)  # a database from before the unique index, with a re-sent record in it
+    db.execute("DROP INDEX telemetry_record")
+    for raw in ("first", "again", "other"):
+        db.execute("INSERT INTO telemetry (device, t, received_at, wake_count, raw) VALUES (?, ?, 0, ?, ?)",
+                   (DEVICE, 100 if raw != "other" else 190, 7 if raw != "other" else 8, raw))
+    db.commit()
+    db.close()
+    Store(path)
+    db = sqlite3.connect(path)
+    assert [r[0] for r in db.execute("SELECT raw FROM telemetry ORDER BY t")] == ["first", "other"]
+
+
 # ---- the endpoint
 
 def load_app(tmp_path, monkeypatch, grafana_url=""):

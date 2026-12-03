@@ -6,6 +6,8 @@ record in `busboard.db` (`telemetry` table) and, when `[grafana]` is enabled, fo
 `diagnostics` measurement, tagged with `device` and `fw` (git short hash of the firmware, `-dirty` if built with
 uncommitted changes, `unknown` if `tools/update-git-version.sh` hasn't been run), timestamped with the board's clock.
 So telemetry arrives about one sync (6 min) late, but nothing is lost while the board can't reach the server.
+A board that didn't get a sync's response sends the same records again; the server stores and forwards each
+record once (one row per device, `t` and `wake_count`).
 
 Records more than 50 min old when they arrive aren't forwarded, because Grafana Cloud rejects samples that old: in
 practice that's the night's last wake-up (23:00), which goes up with the 04:00 sync. They're still in `busboard.db`;
