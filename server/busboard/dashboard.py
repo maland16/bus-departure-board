@@ -52,6 +52,7 @@ def _cached_stats(a, now: float) -> dict:
             events=_recent_events(a.events.dir, EVENTS_SHOWN),
             telemetry={name: a.store.latest_telemetry(name) for name in a.boards.boards},
             telemetry_counts=a.store.telemetry_counts_since(since),
+            sightings=a.store.sightings_since(since),
         )
         return _stats
 
@@ -186,6 +187,14 @@ def _board_rows(a, st: dict, now: float) -> str:
         day = (f'{counts.get("wakes", 0)} wakes, {counts.get("syncs", 0)} syncs'
                + (f', <span class="bad">{counts["failed_syncs"]} failed</span>' if counts.get("failed_syncs") else "")
                + f', {counts.get("refreshes", 0)} refreshes') if counts else "–"
+        seen_buses = st["sightings"].get(name)
+        if seen_buses:
+            ls = seen_buses["last"]
+            day += (f'<br>{seen_buses["sightings"]} bus WiFi sightings, {seen_buses["buses"]} buses'
+                    f'<br><span class="muted">last: Metro {_e(ls["bus"])}, {ls["rssi"]} dBm, ch {ls["channel"]}, '
+                    f'{_ago(now - ls["t"])}</span>')
+        elif counts and b["last_ctl"] and b["last_ctl"].get("bus_scan"):
+            day += '<br><span class="muted">no buses\' WiFi seen</span>'
         rows.append(
             f'<tr><td><a href="/v1/boards/{_e(name)}/payload">{_e(name)}</a><br><span class="muted">stop {_e(b["stop"])}</span></td>'
             f'<td>{_flag(ok, _ago(seen))}'

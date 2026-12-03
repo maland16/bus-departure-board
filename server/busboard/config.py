@@ -16,6 +16,7 @@ class BoardConfig:
     stop: str
     fw: str = ""                 # the firmware the board should be running ("" = don't care), see docs/ota.md
     ota_until: int | None = None  # epoch s: offer the update until then (None = don't offer it)
+    bus_scan: bool = True         # scan for buses' WiFi ("Metro <bus>") on each wake-up (ctl.bus_scan)
 
 
 @dataclass(frozen=True)
@@ -97,7 +98,8 @@ def load_config(path: Path | None = None) -> Config:
         boards_idle_lookahead_s=int(boards.get("idle_lookahead_s", 7200)),
         boards={
             name: BoardConfig(device=name, token=str(b.get("token", "")), stop=str(b.get("stop", "")),
-                              fw=str(b.get("fw", "")), ota_until=_epoch(b.get("ota_until"), f"{name}.ota_until"))
+                              fw=str(b.get("fw", "")), ota_until=_epoch(b.get("ota_until"), f"{name}.ota_until"),
+                              bus_scan=bool(b.get("bus_scan", True)))
             for name, b in boards.get("devices", {}).items()
         },
     )

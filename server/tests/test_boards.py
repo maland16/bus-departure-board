@@ -11,7 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from busboard import boards as boards_mod
-from busboard.boards import BadSync, BoardRegistry, influx_lines, wake_rows
+from busboard.boards import BadSync, BoardRegistry, influx_lines, sighting_rows, wake_rows
 from busboard.config import EXAMPLE_CONFIG, load_config
 from busboard.dashboard import in_service_hours
 from busboard.realtime import RealtimeSnapshot, parse_trip_updates
@@ -130,6 +130,51 @@ def test_old_records_are_kept_but_not_sent_to_grafana(tmp_path):
     assert all(not line.endswith(f" {now - 5 * 3600}000000000") for line in grafana.lines)
 
 
+def bus_scan(*buses, at=2600, n=9):
+    """A wake record's bw object: buses as (bus, rssi, channel)."""
+    bw = {"ms": 1450, "at": at, "n": n}
+    if buses:
+        bw["b"] = [list(b) for b in buses]
+    return bw
+
+
+def test_bus_wifi_scan_expands_and_times_sightings():
+    now = 1_800_000_000
+    rows = wake_rows(sync_body([wake(now - 90, bw=bus_scan(("2104", -71, 6), ("2210", -84, 11), at=4700)),
+                                wake(now, bw=bus_scan()), wake(now + 10)]), now)
+    assert rows[0]["bus_scan_ms"] == 1450 and rows[0]["wifi_networks"] == 9 and rows[0]["bus_seen"] == 2
+    assert rows[1]["bus_seen"] == 0 and rows[1]["bus_sightings"] == []
+    assert "bus_seen" not in rows[2]  # didn't scan (night, or older firmware)
+    # Timed when the scan ended: boot + 4.7 s
+    sightings = sighting_rows(rows[0], "586")
+    assert sightings == [
+        {"device": DEVICE, "stop_code": "586", "t": now - 90 + 4, "bus": "2104", "rssi": -71, "channel": 6,
+         "received_at": now, "t_from_board": 1},
+        {"device": DEVICE, "stop_code": "586", "t": now - 90 + 4, "bus": "2210", "rssi": -84, "channel": 11,
+         "received_at": now, "t_from_board": 1},
+    ]
+    assert sighting_rows(rows[1], "586") == [] and sighting_rows(rows[2], "586") == []
+    # Grafana gets the counts and the scan time, not the sightings themselves
+    fields = dict(f.split("=") for f in influx_lines(rows[0])[0].split(" ")[1].split(","))
+    assert fields["bus_seen"] == "2i" and fields["bus_scan_ms"] == "1450i" and fields["wifi_networks"] == "9i"
+    assert "bus_sightings" not in fields and "bus_scan_at_ms" not in fields
+    assert "bus_seen=" not in influx_lines(rows[2])[0]
+
+
+def test_bus_ids_are_cleaned_up():
+    rows = wake_rows(sync_body([wake(10, bw=bus_scan((" 21\u00e904 ", -70, 1), ("", -60, 1)))]), 1_800_000_000)
+    assert [s["bus"] for s in rows[0]["bus_sightings"]] == ["21?04"]  # and a bare "Metro " is skipped
+
+
+@pytest.mark.parametrize("bw", [
+    {"ms": "slow"}, {"b": "2104"}, {"b": [["2104", -70]]}, {"b": [[2104, -70, 6]]}, {"b": [["2104", "-70", 6]]},
+    {"b": [["2104", -70, 6]] * 17},
+])
+def test_bad_bus_wifi_scans(bw):
+    with pytest.raises(BadSync):
+        wake_rows(sync_body([wake(10, bw=bw)]), 1_800_000_000)
+
+
 # ---- store
 
 def test_store_telemetry(tmp_path):
@@ -173,6 +218,29 @@ def test_resent_records_are_stored_and_forwarded_once(tmp_path):
     # The same wake count at another time (power was lost in between) is a different record
     reg.ingest(DEVICE, sync_body([wake(now + 90, wc=10)]), now + 95)
     assert store.telemetry_counts_since(0)[DEVICE]["wakes"] == 5
+
+
+def test_sightings_are_stored_once_with_the_boards_stop(tmp_path):
+    class Events:
+        def write(self, *a, **kw):
+            pass
+
+    store = Store(tmp_path / "busboard.db")
+    reg = BoardRegistry(load_config(EXAMPLE_CONFIG), store, Events(), None)
+    now = int(_time.time())
+    first = [wake(now - 180, wc=11, bw=bus_scan(("2104", -80, 6))), wake(now - 90, wc=12, bw=bus_scan(("2104", -66, 6)))]
+    reg.ingest(DEVICE, sync_body(first), now - 80)
+    # The response was lost: the same records again, plus a newer one with two buses
+    reg.ingest(DEVICE, sync_body(first + [wake(now, wc=13, bw=bus_scan(("2104", -90, 6), ("2210", -75, 1)))]), now)
+    seen = store.sightings_since(now - 3600)[DEVICE]
+    assert seen["sightings"] == 4 and seen["buses"] == 2
+    assert seen["last"] == {"t": now + 2, "bus": "2210", "rssi": -75, "channel": 1}
+    import sqlite3
+    db = sqlite3.connect(tmp_path / "busboard.db")
+    assert {r[0] for r in db.execute("SELECT stop_code FROM bus_sightings")} == {"1117"}  # config.example.toml's
+    assert store.sightings_since(now + 60) == {}
+    store.prune(0)  # only the first sync's (received 80 s ago) are older than "now"
+    assert store.sightings_since(0)[DEVICE]["sightings"] == 2
 
 
 def test_existing_duplicates_are_removed(tmp_path):
@@ -244,7 +312,7 @@ def test_sync_round_trip(app):
     assert resp["v"] == 1 and resp["stop"] == "1117" and resp["now"] == now
     assert resp["deps"][0]["r"] == "4" and resp["deps"][0]["t"] == local(2026, 11, 6, 18, 9)
     # ...plus control: a bus is due in 14 min, so the normal interval
-    assert resp["ctl"] == {"sync_in": 360, "ota": None}
+    assert resp["ctl"] == {"sync_in": 360, "ota": None, "bus_scan": True}
     # The records are stored and the board is known
     assert app.store.telemetry_counts_since(now - 3600)[DEVICE]["wakes"] == 2
     st = app.boards.status(now)[DEVICE]
@@ -254,6 +322,33 @@ def test_sync_round_trip(app):
     # The dashboard shows it
     html = client.get("/").text
     assert DEVICE in html and "310410" in html and "3.31 V batt" in html
+
+
+def test_sync_with_bus_sightings_and_scan_switch(app):
+    client = TestClient(app.app)
+    now = int(app.time.time())
+    body = sync_body([wake(now - 90, bw=bus_scan(("2104", -71, 6))), wake(now, synced=True, bw=bus_scan())])
+    r = client.post(f"/v1/boards/{DEVICE}/sync", json=body, headers={"X-Board-Token": TOKEN})
+    assert r.status_code == 200, r.text
+    assert r.json()["ctl"]["bus_scan"] is True
+    app.dashboard.invalidate()  # its stats are cached for a minute, and the clock is frozen
+    html = client.get("/").text
+    assert "1 bus WiFi sightings, 1 buses" in html and "Metro 2104, -71 dBm, ch 6" in html
+    bad = sync_body([wake(now + 90, bw={"b": "nope"})])
+    assert client.post(f"/v1/boards/{DEVICE}/sync", json=bad, headers={"X-Board-Token": TOKEN}).status_code == 400
+    # Switched off in config: the board is told to stop scanning
+    import dataclasses
+    board = app.boards.get(DEVICE)
+    board.cfg = dataclasses.replace(board.cfg, bus_scan=False)
+    r = client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([]), headers={"X-Board-Token": TOKEN})
+    assert r.json()["ctl"]["bus_scan"] is False
+
+
+def test_bus_scan_config(tmp_path):
+    text = EXAMPLE_CONFIG.read_text() + '\n[boards.devices."departure-board-002"]\ntoken = "x"\nstop = "586"\nbus_scan = false\n'
+    (tmp_path / "c.toml").write_text(text)
+    cfg = load_config(tmp_path / "c.toml")
+    assert cfg.boards[DEVICE].bus_scan is True and cfg.boards["departure-board-002"].bus_scan is False
 
 
 def test_sync_now_is_request_time_not_payload_time(app, monkeypatch):

@@ -9,8 +9,11 @@ POST /v1/boards/<device>/sync, header X-Board-Token, JSON body from the firmware
   modem    {fw, imei, iccid}  first sync after a power-on only
   ota      while an update is in progress: {ver, st, err, n} (OTA_STATES, OTA_ERRORS, failed attempts)
   wakes    one record per wake-up since the last successful sync, oldest first, with the short
-           keys in WAKE_FIELDS / LTE_FIELDS / OTA_FIELDS (lte only on wake-ups that synced, oa only on
-           wake-ups that tried an OTA download)
+           keys in WAKE_FIELDS / LTE_FIELDS / OTA_FIELDS / BUS_WIFI_FIELDS (lte only on wake-ups that
+           synced, oa only on wake-ups that tried an OTA download, bw only on wake-ups that scanned for
+           buses' WiFi)
+           bw = {ms: scan time, at: ms from boot when the scan ended, n: networks found,
+                 b: [[bus, rssi dBm, channel], ...] for each "Metro <bus>" network, left out when none}
   dropped  true when the records didn't fit and were thrown away
 
 The board doesn't know its stop: the response is the payload (payload.py) for the stop configured for it in
@@ -18,10 +21,13 @@ The board doesn't know its stop: the response is the payload (payload.py) for th
   ctl.sync_in   seconds until the board should sync again
   ctl.ota       null, or {ver, hw, url, sha256, size, until} when config says the board should run other
                 firmware and its image is uploaded (see docs/ota.md and ota_offer())
+  ctl.bus_scan  whether to scan for buses' WiFi (bus_scan in the board's config, on by default)
 
 Each wake record becomes a row in busboard.db (store.record_telemetry) and, when [grafana] is
 enabled, an Influx line-protocol point pushed from here, timestamped with the board's clock. Records
 older than GRAFANA_MAX_AGE_S (the night's last one, uploaded at 04:00) stay in busboard.db only.
+Each bus seen in a record's WiFi scan also becomes a row in bus_sightings (store.record_sightings), with
+the stop the board was configured for: buses actually seen at the stop, for comparing with predictions.
 """
 
 from __future__ import annotations
@@ -63,6 +69,10 @@ LTE_FIELDS = {
     "fb": "sync_failures_before", "fr": "lte_forced_resets",
 }
 OTA_FIELDS = {"wf": "ota_wifi_ms", "ws": "ota_wifi_rssi", "er": "ota_err", "dm": "ota_download_ms", "kb": "ota_kb"}
+BUS_WIFI_FIELDS = {"ms": "bus_scan_ms", "at": "bus_scan_at_ms", "n": "wifi_networks"}
+# The firmware sends at most 4 buses per scan; anything far past that isn't a board
+MAX_BUSES_PER_SCAN = 16
+BUS_ID_BAD_CHARS = re.compile(r"[^\x20-\x7e]")
 STRING_FIELDS = {"lte_cell", "lte_tac", "lte_operator"}  # kept in busboard.db, not sent to Grafana
 # Values telemetry enums take, for the dashboard
 SYNC_RESULTS = {0: "no sync", 1: "ok", 2: "modem dead", 3: "no network", 4: "no data connection",
@@ -102,6 +112,13 @@ def expand_wake(raw: dict, device: str, fw: str, received_at: int, fallback_t: i
         for short, name in OTA_FIELDS.items():
             if short in oa:
                 row[name] = _num(oa[short], name)
+    bw = raw.get("bw")
+    if isinstance(bw, dict):
+        for short, name in BUS_WIFI_FIELDS.items():
+            if short in bw:
+                row[name] = _num(bw[short], name)
+        row["bus_sightings"] = _bus_sightings(bw.get("b", []))
+        row["bus_seen"] = len(row["bus_sightings"])
     t = row.get("t") or 0
     if not (received_at - MAX_RECORD_AGE_S <= t <= received_at + MAX_RECORD_FUTURE_S):
         row["t"] = fallback_t
@@ -111,6 +128,31 @@ def expand_wake(raw: dict, device: str, fw: str, received_at: int, fallback_t: i
         row["t_from_board"] = 1
     row["synced"] = int(row.get("sync_result", 0) != 0)
     return row
+
+
+def _bus_sightings(b) -> list[dict]:
+    """bw.b ([[bus, rssi, channel], ...]) as [{bus, rssi, channel}]."""
+    if not isinstance(b, list) or len(b) > MAX_BUSES_PER_SCAN:
+        raise BadSync("bw.b is not a list of buses")
+    out = []
+    for s in b:
+        if not (isinstance(s, list) and len(s) == 3 and isinstance(s[0], str)):
+            raise BadSync("bad bus sighting")
+        bus = BUS_ID_BAD_CHARS.sub("?", s[0].strip())[:16]
+        if not bus:
+            continue  # a network called just "Metro "
+        out.append({"bus": bus, "rssi": int(_num(s[1], "bus rssi")),
+                    "channel": int(_num(s[2], "bus channel"))})
+    return out
+
+
+def sighting_rows(row: dict, stop: str) -> list[dict]:
+    """The buses seen in one expanded wake record, for store.record_sightings. Timed by when the scan
+    ended: the record's time is when the wake-up booted, and bus_scan_at_ms is counted from boot."""
+    t = int(row["t"]) + int(row.get("bus_scan_at_ms") or 0) // 1000
+    return [{"device": row["device"], "stop_code": stop, "t": t, "bus": s["bus"], "rssi": s["rssi"],
+             "channel": s["channel"], "received_at": row["received_at"], "t_from_board": row["t_from_board"]}
+            for s in row.get("bus_sightings", [])]
 
 
 def _num(v, name: str):
@@ -184,6 +226,7 @@ def influx_lines(row: dict) -> list[str]:
     ]
     diag += [(name, g(name)) for name in LTE_FIELDS.values() if name not in STRING_FIELDS and name != "modem_mv"]
     diag += [(name, g(name)) for name in OTA_FIELDS.values()]
+    diag += [(name, g(name)) for name in ("bus_scan_ms", "wifi_networks", "bus_seen")]
     if g("modem_mv") is not None:
         diag.append(("modem_v", g("modem_mv") / 1000))
     diag = [(k, int(v) if isinstance(v, float) and k not in ("solar_v", "battery_v", "chip_temp_c", "modem_v") else v)
@@ -303,6 +346,7 @@ class BoardRegistry:
         board = self.boards[device]
         rows = wake_rows(body, received_at)
         new = self.store.record_telemetry(rows)  # re-sent records aren't stored or forwarded twice
+        self.store.record_sightings([s for r in new for s in sighting_rows(r, board.cfg.stop)])
         if self.grafana:
             fresh = [r for r in new if received_at - r["t"] <= GRAFANA_MAX_AGE_S]
             self.grafana.skipped_old += len(new) - len(fresh)
@@ -337,7 +381,7 @@ class BoardRegistry:
         upcoming = [d["t"] for d in deps if d.get("t", 0) >= now]
         if not upcoming or upcoming[0] - now > self.cfg.boards_idle_lookahead_s:
             sync_in = self.cfg.boards_idle_sync_interval_s
-        ctl = {"sync_in": sync_in, "ota": self.ota_offer(device, now)}
+        ctl = {"sync_in": sync_in, "ota": self.ota_offer(device, now), "bus_scan": board.cfg.bus_scan}
         board.last_ctl = ctl
         return ctl
 

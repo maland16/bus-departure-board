@@ -7,6 +7,9 @@ data/busboard.db
   observed_departures   when buses actually left the watched stops, from vehicle positions (observe.py)
   telemetry             one row per board wake-up, uploaded in batches at each LTE sync (boards.py); the
                         common numbers as columns, everything as JSON in `raw`
+  bus_sightings         buses whose WiFi ("Metro <bus>") a board saw in a wake-up's scan, at the stop it was
+                        configured for. `t` is when the scan ended (board clock unless t_from_board is 0);
+                        `bus` is the SSID after "Metro ", expected to be the bus number (VehiclePosition id)
 """
 
 from __future__ import annotations
@@ -43,6 +46,12 @@ CREATE TABLE IF NOT EXISTS telemetry (
   lte_rssi INTEGER, lte_psm INTEGER, lte_cold_boot INTEGER, wake_count INTEGER, crash_count INTEGER, raw TEXT
 );
 CREATE INDEX IF NOT EXISTS telemetry_device_t ON telemetry(device, t);
+CREATE TABLE IF NOT EXISTS bus_sightings (
+  device TEXT NOT NULL, stop_code TEXT, t INTEGER NOT NULL, bus TEXT NOT NULL, rssi INTEGER, channel INTEGER,
+  received_at INTEGER NOT NULL, t_from_board INTEGER,
+  PRIMARY KEY (device, t, bus)
+);
+CREATE INDEX IF NOT EXISTS bus_sightings_stop_t ON bus_sightings(stop_code, t);
 """
 
 # A board re-sends its records when it didn't get the sync's response, even if the server stored them:
@@ -59,6 +68,8 @@ DEPARTURE_COLUMNS = [
     "rt_updates", "origin_delay_s", "ref_stop_sequence",
 ]
 COLUMNS = ["ts", "stop_code", "shown", *DEPARTURE_COLUMNS]
+
+SIGHTING_COLUMNS = ["device", "stop_code", "t", "bus", "rssi", "channel", "received_at", "t_from_board"]
 
 TELEMETRY_COLUMNS = ["device", "t", "received_at", "synced", "sync_result", "fw", "battery_mv", "solar_mv",
                      "chip_temp_dc", "awake_ms", "refresh_ms", "display_result", "display_mode", "http_code",
@@ -125,12 +136,23 @@ class Store:
                     new.append(r)
         return new
 
+    def record_sightings(self, rows: list[dict]) -> None:
+        """rows: from boards.sighting_rows(), for the wake records record_telemetry() found new."""
+        if not rows:
+            return
+        with self._lock, self._db:
+            self._db.executemany(
+                f"INSERT OR IGNORE INTO bus_sightings ({','.join(SIGHTING_COLUMNS)})"
+                f" VALUES ({','.join('?' * len(SIGHTING_COLUMNS))})",
+                [[r.get(c) for c in SIGHTING_COLUMNS] for r in rows])
+
     def prune(self, retention_days: int) -> None:
         cutoff = int(time.time()) - retention_days * 86400
         with self._lock, self._db:
             self._db.execute("DELETE FROM predictions WHERE ts < ?", (cutoff,))
             self._db.execute("DELETE FROM observed_departures WHERE departed_by < ?", (cutoff,))
             self._db.execute("DELETE FROM telemetry WHERE received_at < ?", (cutoff,))
+            self._db.execute("DELETE FROM bus_sightings WHERE received_at < ?", (cutoff,))
 
     # ---- reading
     def accuracy(self, since: int, lo_s: int = 300, hi_s: int = 1200, max_uncertainty_s: int = 90) -> dict[str, dict]:
@@ -202,6 +224,21 @@ class Store:
                        FROM telemetry WHERE t >= ? GROUP BY device""", (since,)):
                 out[r["device"]] = {"wakes": r["wakes"], "syncs": r["syncs"] or 0, "failed_syncs": r["failed_syncs"] or 0,
                                     "refreshes": r["refreshes"] or 0, "max_awake_ms": r["max_awake_ms"]}
+        return out
+
+    def sightings_since(self, since: int) -> dict[str, dict]:
+        """Per device: sightings and distinct buses since `since`, and the latest sighting."""
+        out: dict[str, dict] = {}
+        with self._lock:
+            for r in self._db.execute(
+                    """SELECT device, COUNT(*) AS n, COUNT(DISTINCT bus) AS buses FROM bus_sightings
+                       WHERE t >= ? GROUP BY device""", (since,)):
+                out[r["device"]] = {"sightings": r["n"], "buses": r["buses"], "last": None}
+            for device in out:
+                last = self._db.execute(
+                    "SELECT t, bus, rssi, channel FROM bus_sightings WHERE device = ? ORDER BY t DESC, rssi DESC LIMIT 1",
+                    (device,)).fetchone()
+                out[device]["last"] = dict(last) if last else None
         return out
 
     def size_bytes(self) -> int:

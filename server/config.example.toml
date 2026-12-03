@@ -92,3 +92,5 @@ token = "change-me"
 stop = "1117"
 fw = ""
 # ota_until = 2026-12-06T18:00:00-05:00
+# Scan for buses' WiFi ("Metro <bus>") on each daytime wake-up and report the buses seen (default true)
+# bus_scan = true

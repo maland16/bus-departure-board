@@ -3,8 +3,8 @@
 ## Overview
 
 The boards sync over LTE, which is too slow and metered for a ~1 MB firmware image. So an update is *requested* over
-LTE and *downloaded* over a local WiFi network, in practice a phone hotspot brought to the stop. WiFi isn't used for
-anything else.
+LTE and *downloaded* over a local WiFi network, in practice a phone hotspot brought to the stop. WiFi's only other use
+is the scan for buses' WiFi (a scan, never a connection) on each daytime wake-up, which ends before the OTA check starts.
 
 1. **Release.** `tools/release-firmware.sh busboard@<vps>` builds the firmware from a clean tree and uploads the
    image and its checksum to the server (`data/firmware/<device>/`).

@@ -78,6 +78,7 @@ Everything is under `data/` on the server (`~/busboard/data`):
 | `busboard.db` `predictions` | Every 2 min, each stop's departures up to 60 min ahead, as served (`est` includes the drift correction, `drift_s` says how much), with `shown` (in the payload) and debug columns: `src`, `stop_sequence`, `vehicle_id`, `vehicle_age_s`, `rt_updates`, `origin_delay_s`, `ref_stop_sequence`, `timepoint_wait_s`, `held_at_timepoint`, `from_vehicle`, `stale_vehicle` | 30 days |
 | `busboard.db` `observed_departures` | When buses actually left each watched stop | 30 days |
 | `busboard.db` `telemetry` | Every board wake-up record, as uploaded (see "The boards") | 30 days |
+| `busboard.db` `bus_sightings` | Buses whose WiFi a board saw: `device`, `stop_code`, `t`, `bus`, `rssi`, `channel` (see "The boards") | 30 days |
 | `archive/YYYYMMDD/HHMMSS/` | Both realtime feeds every 2 min (gzipped, ~10 MB/day), for replaying | 30 days |
 | `archive/static/` | Every static feed version seen | 60 versions |
 | `logs/events-YYYYMMDD.jsonl` | Startup, static rebuilds (incl. how many trip IDs survived), feed and Grafana errors and recoveries, trip-ID match dips (with a sample of unmatched IDs) | 30 days |
@@ -102,18 +103,28 @@ Each board syncs over LTE with `POST /v1/boards/<device>/sync` (header `X-Board-
 (below) plus `ctl`:
 
 ```json
-{"v":1,"now":...,"deps":[...],"ctl":{"sync_in":360,"ota":null}}
+{"v":1,"now":...,"deps":[...],"ctl":{"sync_in":360,"ota":null,"bus_scan":true}}
 ```
 
 - `sync_in`: seconds until the next sync (`[boards] default_sync_interval_s`, or `idle_sync_interval_s` when the stop
   has nothing within `idle_lookahead_s`; the firmware caps it at 1350 s, see `config.example.toml`).
 - `ota`: `null`, or `{"ver","hw","url","sha256","size","until"}` when the board should run other firmware (below).
+- `bus_scan`: whether the board scans for buses' WiFi (`bus_scan` in its `[boards.devices]` table, on by default).
 
 Boards, their tokens and their stops are in `config.toml` (`[boards.devices]`). The stop is only set there: a
 board learns it from each sync, so moving one is a config change and a deploy. Telemetry rows go into `busboard.db` (`telemetry`)
 and, with `[grafana] enabled`, are forwarded to Grafana Cloud from a background thread, except records over 50 min
 old, which Grafana Cloud would refuse (field reference in [docs/dataSchema.md](../docs/dataSchema.md)). The dashboard's **Boards** section shows each board's last sync, power,
 LTE signal and firmware; `/health` has the same as JSON; `/v1/boards/<device>/payload` shows what a board would get.
+
+**Bus WiFi sightings.** GP Metro buses broadcast WiFi named "Metro <bus>". On every daytime wake-up (90 s) the board
+scans for them and reports the buses in range, with signal strength and channel. The server stores each one in
+`busboard.db` `bus_sightings`, with the stop the board is configured for and the time the scan ended. These are buses
+actually seen at the stop, to compare with predictions and `observed_departures` (by `vehicle_id`, if the SSID's
+number is the bus's vehicle id). It's a sample, not a full log: a bus is in range for maybe 20-60 s, and the board
+looks once every 90 s. The dashboard shows each board's sightings over the last 24 h. Grafana gets `bus_seen`,
+`bus_scan_ms` and `wifi_networks` for each wake-up. To stop the scans (each costs ~1.5 s of WiFi on sync wake-ups),
+set `bus_scan = false` for the board. The board picks this up at its next sync.
 
 ### Firmware updates
 

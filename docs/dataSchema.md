@@ -64,6 +64,20 @@ OTA fields, on wake-ups that tried an OTA download over WiFi (the `oa` object, [
 | `ota_wifi_ms`, `ota_wifi_rssi` | WiFi scan + join time, and the joined network's RSSI in dBm (0 = none found) (`wf`, `ws`) |
 | `ota_download_ms`, `ota_kb` | The image download, and how much of it arrived (`dm`, `kb`) |
 
+Bus WiFi fields, on wake-ups that scanned for buses' WiFi networks ("Metro <bus>"): every daytime wake-up except the
+one whose night sync ran past 04:00 and a new OTA image's first boot (the `bw` object; `bus-wifi.cpp`):
+
+| Field | Meaning |
+| - | - |
+| `bus_scan_ms` | How long the scan took (`ms`). It overlaps the e-paper refresh on wake-ups without a sync. On sync wake-ups it runs before the modem wakes |
+| `wifi_networks` | Networks of any kind found (`n`) |
+| `bus_seen` | How many "Metro ..." networks were found (the length of `b`; the board keeps the 4 strongest) |
+| `bus_scan_at_ms` | When the scan ended, in ms from boot (`at`; busboard.db only) |
+
+Each bus in `b` (`[bus, rssi, channel]`: the SSID after "Metro ", at most 7 printable ASCII characters, other bytes
+sent as `?`; dBm; WiFi channel) becomes a row in `busboard.db` `bus_sightings`, timed `t + bus_scan_at_ms / 1000`,
+with the board's configured stop. The sightings themselves don't go to Grafana.
+
 **`display_mode`**: 0 none, 1 live data, 2 night time (no longer used), 3 unavailable (low battery or stale data)
 
 **`display_result`**: 0 departures not drawn (none yet, the unavailable screen, a wake-up that rebooted into an OTA image) or drawn before that wake-up's sync (the night's last one), 1 refreshed, 2 unchanged (refresh skipped), 3 the sync's HTTP request failed, 4 bad data from server. After a failed sync (3 or 4) the board still redraws from the last departures it has, which shows up in `refresh_ms`. Syncs that failed before the HTTP request (modem, network, data connection) show 1 or 2 here; `sync_result` says why.
