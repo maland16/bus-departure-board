@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <esp_task_wdt.h>
 
+#include "bus-wifi.h"
 #include "credentials.h"
 #include "deep-sleep-driver.h"
 #include "display-driver.h"
@@ -23,7 +24,8 @@
 #define WIFI_CONNECT_TIMEOUT_MS (10000)
 #define HTTP_RESPONSE_TIMEOUT_MS (20000)
 // A full wake log (WAKE_LOG_SIZE records, ~165 B each, ~390 B with the lte
-// object) plus the top-level fields; it has to fit or the records are dropped
+// object, +~45 B for the bus WiFi scan and ~18 B per bus seen) plus the
+// top-level fields; it has to fit or the records are dropped
 #define REQUEST_BUFFER_BYTES (8192)
 #define RESPONSE_BUFFER_BYTES (2048)
 #define HTTP_HEADER_LINE_BYTES (128)
@@ -251,6 +253,7 @@ static bool applyResponse(size_t len) {
   if (!ctl.isNull()) {
     syncIn = ctl["sync_in"] | (uint32_t)SYNC_DEFAULT_INTERVAL_S;
     syncIn = constrain(syncIn, (uint32_t)SYNC_INTERVAL_MIN_S, (uint32_t)SYNC_INTERVAL_MAX_S);
+    busWifiSetEnabled(ctl["bus_scan"] | true);
     JsonObject ota = ctl["ota"];
     if (!ota.isNull()) {
       OtaOffer offer = {};

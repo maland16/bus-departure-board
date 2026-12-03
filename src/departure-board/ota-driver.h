@@ -6,8 +6,8 @@
 
 // Over-the-air firmware updates (docs/ota.md): the server asks for one in a
 // sync response (ctl.ota), the board downloads the image over local WiFi (a
-// phone hotspot; the board's only use of WiFi) on a later wake-up, reboots into
-// it, and keeps it only if it then completes an LTE sync. The request and its
+// phone hotspot) on a later wake-up, reboots into it, and keeps it only if it
+// then completes an LTE sync. The request and its
 // progress are kept in NVS, since the reboot wipes RTC memory.
 
 // Values are sent in telemetry (ota_state), don't renumber

@@ -38,6 +38,7 @@ struct WakeRecord {
   uint8_t otaState;
   LteStats lte;           // only meaningful when syncResult != SYNC_NOT_ATTEMPTED
   OtaAttemptStats ota;    // only meaningful when ota.attempted
+  BusWifiStats busWifi;   // only meaningful when busWifi.scanned
 };
 
 /**

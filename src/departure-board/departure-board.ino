@@ -5,6 +5,7 @@
 
 #include "battery-driver.h"
 #include "board-sync.h"
+#include "bus-wifi.h"
 #include "credentials.h"
 #include "deep-sleep-driver.h"
 #include "display-driver.h"
@@ -148,14 +149,27 @@ void setup() {
   // (Not again right after the night sync: it scheduled the next one, or the
   // retry if it failed.)
   const bool syncing = !syncedForNight && (isSyncDue() || otaConfirming());
+
+  // Look for buses' WiFi ("Metro <bus>", bus-wifi.h). Never while the modem is
+  // busy: on a sync wake-up the scan runs to the end before the modem wakes
+  // (~1.5 s more awake); otherwise it runs during the e-paper refresh, for free.
+  // Not right after the night sync (the modem was just powered off) or on a new
+  // OTA image's first boot.
+  const bool scanBuses = !syncedForNight && !otaConfirming();
   if (syncing) {
+    if (scanBuses) {
+      busWifiScanStart();
+      busWifiScanFinish();
+    }
     const bool fresh = syncWithServer(false);
     otaConfirmAfterSync(fresh); // only acts on a new image's first boot; may roll back
   } else {
     Serial.println("No sync due; drawing from cached departures");
+    if (scanBuses) busWifiScanStart();
   }
 
   updateDisplay();
+  busWifiScanFinish(); // WiFi off again before the OTA check, which scans on its own
 
   // An OTA download over WiFi, only once the screen is up to date and only on
   // wake-ups that left the modem alone (LTE and WiFi bursts together on the

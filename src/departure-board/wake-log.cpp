@@ -43,6 +43,7 @@ void recordWake(void) {
   r.otaState = (uint8_t)otaState();
   r.lte = wakeStats.lte;
   r.ota = wakeStats.ota;
+  r.busWifi = wakeStats.busWifi;
 
   const uint8_t slot = (wakeLogHead + wakeLogUsed) % WAKE_LOG_SIZE;
   wakeLog[slot] = r;
@@ -54,7 +55,7 @@ void recordWake(void) {
 }
 
 // Short keys keep the sync request small over cellular; the server expands
-// them (server/busboard/boards.py, WAKE_FIELDS / LTE_FIELDS / OTA_FIELDS)
+// them (server/busboard/boards.py, WAKE_FIELDS / LTE_FIELDS / OTA_FIELDS / BUS_WIFI_FIELDS)
 void wakeLogToJson(JsonArray wakes) {
   for (uint8_t i = 0; i < wakeLogUsed; i++) {
     const WakeRecord &r = wakeLog[(wakeLogHead + i) % WAKE_LOG_SIZE];
@@ -111,6 +112,23 @@ void wakeLogToJson(JsonArray wakes) {
       oa["er"] = r.ota.err;
       oa["dm"] = r.ota.downloadMs;
       oa["kb"] = r.ota.kb;
+    }
+    if (r.busWifi.scanned) {
+      const BusWifiStats &b = r.busWifi;
+      JsonObject bw = w["bw"].to<JsonObject>();
+      bw["ms"] = b.scanMs;
+      bw["at"] = b.doneMs;
+      bw["n"] = b.networks;
+      if (b.count > 0) {
+        // [bus, rssi, channel] per bus: arrays rather than objects keep it small
+        JsonArray buses = bw["b"].to<JsonArray>();
+        for (uint8_t j = 0; j < b.count; j++) {
+          JsonArray s = buses.add<JsonArray>();
+          s.add(b.s[j].id);
+          s.add(b.s[j].rssi);
+          s.add(b.s[j].channel);
+        }
+      }
     }
   }
 }

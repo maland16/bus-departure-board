@@ -61,6 +61,23 @@ struct OtaAttemptStats {
   uint16_t kb;            // KB received
 };
 
+// The bus WiFi scan (bus-wifi.cpp): "Metro <bus>" networks in range
+#define BUS_SIGHTINGS_MAX (4)
+struct BusSighting {
+  char id[8];             // the SSID after "Metro " (the bus number), truncated to 7 chars
+  int8_t rssi;            // dBm, the strongest reading of this bus in the scan
+  uint8_t channel;
+};
+
+struct BusWifiStats {
+  bool scanned;
+  uint8_t networks;       // networks found in all
+  uint8_t count;          // entries used in s[]
+  uint16_t scanMs;        // start to end of the scan
+  uint32_t doneMs;        // millis() when the scan ended: the sightings' time, from boot
+  BusSighting s[BUS_SIGHTINGS_MAX]; // the strongest buses, in no particular order
+};
+
 // What happened during this wake-up, filled in by the drivers as they go and
 // recorded to the wake log right before deep sleep. Starts zeroed on every boot.
 struct WakeStats {
@@ -71,6 +88,7 @@ struct WakeStats {
   uint16_t syncInApplied; // the sync interval the server asked for (0 = default)
   LteStats lte;
   OtaAttemptStats ota;
+  BusWifiStats busWifi;
 };
 
 extern WakeStats wakeStats;
