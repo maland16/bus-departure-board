@@ -16,6 +16,15 @@
 RTC_DATA_ATTR static bool scanEnabled = true;
 static bool scanning = false;
 static uint32_t scanStartMs = 0;
+// When the scan really ended (millis(), 0 = not yet), set from the WiFi event
+// task. Results are often collected seconds later, after the e-paper refresh,
+// so millis() at collection time would make the sightings look late.
+static volatile uint32_t scanDoneMs = 0;
+static network_event_handle_t scanDoneHandle = 0;
+
+static void onScanDone(arduino_event_id_t, arduino_event_info_t) {
+  if (scanDoneMs == 0) scanDoneMs = millis();
+}
 
 void busWifiSetEnabled(bool enabled) {
   if (enabled != scanEnabled) {
@@ -32,6 +41,8 @@ static void wifiOff(void) {
 void busWifiScanStart(void) {
   if (!scanEnabled || scanning) return;
   scanStartMs = millis();
+  scanDoneMs = 0;
+  if (!scanDoneHandle) scanDoneHandle = WiFi.onEvent(onScanDone, ARDUINO_EVENT_WIFI_SCAN_DONE);
   WiFi.mode(WIFI_STA);
   const int16_t r = WiFi.scanNetworks(true, false, false, BUS_SCAN_MS_PER_CHANNEL);
   if (r != WIFI_SCAN_RUNNING) {
@@ -92,7 +103,8 @@ void busWifiScanFinish(void) {
   BusWifiStats &bw = wakeStats.busWifi;
   bw = {};
   bw.scanned = true;
-  bw.doneMs = millis();
+  // The scan's own end; millis() only if the event never came (timeout, failure)
+  bw.doneMs = scanDoneMs ? scanDoneMs : millis();
   bw.scanMs = (uint16_t)min<uint32_t>(bw.doneMs - scanStartMs, UINT16_MAX);
   if (found < 0) {
     // Still running at the timeout, or failed: record the attempt with no networks
@@ -112,7 +124,8 @@ void busWifiScanFinish(void) {
   WiFi.scanDelete();
   wifiOff();
 
-  Serial.printf("Bus WiFi scan: %u networks, %u buses, %u ms\n", bw.networks, bw.count, (unsigned)bw.scanMs);
+  Serial.printf("Bus WiFi scan: %u networks, %u buses, %u ms (collected %lu ms after it ended)\n", bw.networks,
+                bw.count, (unsigned)bw.scanMs, (unsigned long)(millis() - bw.doneMs));
   for (uint8_t i = 0; i < bw.count; i++) {
     Serial.printf("  Metro %s: %d dBm, ch %u\n", bw.s[i].id, bw.s[i].rssi, bw.s[i].channel);
   }

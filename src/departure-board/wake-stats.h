@@ -73,8 +73,8 @@ struct BusWifiStats {
   bool scanned;
   uint8_t networks;       // networks found in all
   uint8_t count;          // entries used in s[]
-  uint16_t scanMs;        // start to end of the scan
-  uint32_t doneMs;        // millis() when the scan ended: the sightings' time, from boot
+  uint16_t scanMs;        // WiFi on until the scan ended (not until the results were collected)
+  uint32_t doneMs;        // millis() when the scan ended (WiFi's scan-done event): the sightings' time, from boot
   BusSighting s[BUS_SIGHTINGS_MAX]; // the strongest buses, in no particular order
 };
 

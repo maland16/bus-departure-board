@@ -69,7 +69,7 @@ one whose night sync ran past 04:00 and a new OTA image's first boot (the `bw` o
 
 | Field | Meaning |
 | - | - |
-| `bus_scan_ms` | How long the scan took (`ms`). It overlaps the e-paper refresh on wake-ups without a sync. On sync wake-ups it runs before the modem wakes |
+| `bus_scan_ms` | How long the scan took, from turning WiFi on to the scan's end (`ms`). It overlaps the e-paper refresh on wake-ups without a sync. On sync wake-ups it runs before the modem wakes. In fw 1bca3ec it ran until the results were collected after the refresh, ~5 s, and the sightings' times were up to ~4 s late |
 | `wifi_networks` | Networks of any kind found (`n`) |
 | `bus_seen` | How many "Metro ..." networks were found (the length of `b`; the board keeps the 4 strongest) |
 | `bus_scan_at_ms` | When the scan ended, in ms from boot (`at`; busboard.db only) |
