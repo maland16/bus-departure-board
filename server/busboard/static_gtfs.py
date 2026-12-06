@@ -116,6 +116,7 @@ class StaticIndex:
         stop_id_list: list[str] | None = None,
         timepoints: dict[str, frozenset[int]] | None = None,
         layovers: dict[str, int] | None = None,
+        stop_coords: dict[str, tuple[float, float]] | None = None,
     ):
         self.tz = tz
         self.stop_ids_by_code = stop_ids_by_code
@@ -133,6 +134,7 @@ class StaticIndex:
         self.timepoints = timepoints or {}  # trip_id -> stop_sequences where buses wait for the schedule
         # trip_id -> stop_sequence of a scheduled layover just after the trip starts (see LAYOVER_*)
         self.layovers = layovers or {}
+        self.stop_coords = stop_coords or {}  # stop_id -> (lat, lon), for stops that have them
         self._stop_index = {sid: i for i, sid in enumerate(self.stop_id_list)}
         # block_id -> trips on it, in order of their first departure (all service days mixed)
         self.trips_by_block: dict[str, list[Trip]] = {}
@@ -254,9 +256,14 @@ def build_index(zip_bytes: bytes, stop_codes: list[str], version: str = "") -> S
     tz = ZoneInfo(tz_name)
 
     stop_names, stop_ids_by_code = {}, {}
+    stop_coords: dict[str, tuple[float, float]] = {}
     stop_index: dict[str, int] = {}
     for r in _rows(zf, "stops.txt"):
         stop_names[r["stop_id"]] = r["stop_name"].strip()
+        try:
+            stop_coords[r["stop_id"]] = (float(r["stop_lat"]), float(r["stop_lon"]))
+        except (KeyError, TypeError, ValueError):
+            pass
         stop_index.setdefault(r["stop_id"], len(stop_index))
         code = (r.get("stop_code") or "").strip()
         # Prefer the boarding stop (location_type 0/blank) over a parent station with the same code
@@ -379,6 +386,7 @@ def build_index(zip_bytes: bytes, stop_codes: list[str], version: str = "") -> S
         stop_id_list=list(stop_index),
         timepoints={t: frozenset(q) for t, q in timepoints.items() if t in trips},
         layovers=layovers,
+        stop_coords=stop_coords,
     )
 
 

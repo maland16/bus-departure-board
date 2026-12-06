@@ -45,11 +45,11 @@ def make_zip(service_dates=("20261101", "20261106", "20261107")) -> bytes:
     files = {
         "agency.txt": "agency_id,agency_name,agency_url,agency_timezone\n1,GP Metro,https://example.com,America/New_York\n",
         "stops.txt": (
-            "stop_id,stop_code,stop_name,location_type,parent_station\n"
-            "1:1117,1117,Congress St + Center St (station),1,\n"
-            "0:1117,1117,Congress St + Center St,0,1:1117\n"
-            "0:1112,1112,Metro Pulse,0,\n"
-            "0:900,900,Prides Church,0,\n"
+            "stop_id,stop_code,stop_name,location_type,parent_station,stop_lat,stop_lon\n"
+            "1:1117,1117,Congress St + Center St (station),1,,,\n"
+            "0:1117,1117,Congress St + Center St,0,1:1117,43.6563,-70.2610\n"
+            "0:1112,1112,Metro Pulse,0,,43.6580,-70.2620\n"
+            "0:900,900,Prides Church,0,,43.6900,-70.2900\n"
         ),
         "routes.txt": "route_id,route_short_name,route_long_name,route_type,route_color\n"
                       "2,2,Forest Avenue - Riverton,3,FFC000\n4,4,Westbrook - Brighton Ave,3,92D050\n"

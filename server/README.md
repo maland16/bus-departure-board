@@ -79,6 +79,7 @@ Everything is under `data/` on the server (`~/busboard/data`):
 | `busboard.db` `observed_departures` | When buses actually left each watched stop | 30 days |
 | `busboard.db` `telemetry` | Every board wake-up record, as uploaded (see "The boards") | 30 days |
 | `busboard.db` `bus_sightings` | Buses whose WiFi a board saw: `device`, `stop_code`, `t`, `bus`, `rssi`, `channel` (see "The boards") | 30 days |
+| `busboard.db` `vehicle_positions` | Every poll (30 s), lat/lon, speed (m/s), bearing, trip, stop and status of the buses within `position_log_radius_m` (1500 m) of a board's stop, one row per report, for comparing with the WiFi sightings | 30 days |
 | `archive/YYYYMMDD/HHMMSS/` | Both realtime feeds every 2 min (gzipped, ~10 MB/day), for replaying | 30 days |
 | `archive/static/` | Every static feed version seen | 60 versions |
 | `logs/events-YYYYMMDD.jsonl` | Startup, static rebuilds (incl. how many trip IDs survived), feed and Grafana errors and recoveries, trip-ID match dips (with a sample of unmatched IDs) | 30 days |

@@ -61,6 +61,9 @@ retention_days = 30
 # Days of archived realtime feeds; every static feed version is kept too (~2 MB each)
 archive_days = 30
 static_versions_kept = 60
+# Every poll, the positions of buses within this many metres of a board's stop go into busboard.db
+# vehicle_positions (~15k rows/day for one board), to compare with the boards' WiFi sightings. 0 = off.
+position_log_radius_m = 1500
 
 [grafana]
 # The boards' telemetry is forwarded here as Influx line protocol (Grafana Cloud's

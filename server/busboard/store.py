@@ -10,6 +10,8 @@ data/busboard.db
   bus_sightings         buses whose WiFi ("Metro <bus>") a board saw in a wake-up's scan, at the stop it was
                         configured for. `t` is when the scan ended (board clock unless t_from_board is 0);
                         `bus` is the SSID after "Metro ", expected to be the bus number (VehiclePosition id)
+  vehicle_positions     lat/lon fixes of buses near the boards' stops, every poll (positions.py); one row per
+                        report (vehicle_id, ts), speed in m/s
 """
 
 from __future__ import annotations
@@ -52,6 +54,12 @@ CREATE TABLE IF NOT EXISTS bus_sightings (
   PRIMARY KEY (device, t, bus)
 );
 CREATE INDEX IF NOT EXISTS bus_sightings_stop_t ON bus_sightings(stop_code, t);
+CREATE TABLE IF NOT EXISTS vehicle_positions (
+  vehicle_id TEXT NOT NULL, ts INTEGER NOT NULL, trip_id TEXT, lat REAL NOT NULL, lon REAL NOT NULL, speed REAL,
+  bearing REAL, stop_id TEXT, status INTEGER,
+  PRIMARY KEY (vehicle_id, ts)
+);
+CREATE INDEX IF NOT EXISTS vehicle_positions_ts ON vehicle_positions(ts);
 """
 
 # A board re-sends its records when it didn't get the sync's response, even if the server stored them:
@@ -70,6 +78,8 @@ DEPARTURE_COLUMNS = [
 COLUMNS = ["ts", "stop_code", "shown", *DEPARTURE_COLUMNS]
 
 SIGHTING_COLUMNS = ["device", "stop_code", "t", "bus", "rssi", "channel", "received_at", "t_from_board"]
+
+POSITION_COLUMNS = ["vehicle_id", "ts", "trip_id", "lat", "lon", "speed", "bearing", "stop_id", "status"]
 
 TELEMETRY_COLUMNS = ["device", "t", "received_at", "synced", "sync_result", "fw", "battery_mv", "solar_mv",
                      "chip_temp_dc", "awake_ms", "refresh_ms", "display_result", "display_mode", "http_code",
@@ -146,6 +156,19 @@ class Store:
                 f" VALUES ({','.join('?' * len(SIGHTING_COLUMNS))})",
                 [[r.get(c) for c in SIGHTING_COLUMNS] for r in rows])
 
+    def record_positions(self, fixes: list) -> int:
+        """fixes: positions.Fix list. A vehicle's report stays in the feed until its next one, so the
+        same (vehicle_id, ts) comes back on later polls and is stored once. Returns the rows added."""
+        if not fixes:
+            return 0
+        with self._lock, self._db:
+            before = self._db.total_changes
+            self._db.executemany(
+                f"INSERT OR IGNORE INTO vehicle_positions ({','.join(POSITION_COLUMNS)})"
+                f" VALUES ({','.join('?' * len(POSITION_COLUMNS))})",
+                [[getattr(f, c) for c in POSITION_COLUMNS] for f in fixes])
+            return self._db.total_changes - before
+
     def prune(self, retention_days: int) -> None:
         cutoff = int(time.time()) - retention_days * 86400
         with self._lock, self._db:
@@ -153,6 +176,7 @@ class Store:
             self._db.execute("DELETE FROM observed_departures WHERE departed_by < ?", (cutoff,))
             self._db.execute("DELETE FROM telemetry WHERE received_at < ?", (cutoff,))
             self._db.execute("DELETE FROM bus_sightings WHERE received_at < ?", (cutoff,))
+            self._db.execute("DELETE FROM vehicle_positions WHERE ts < ?", (cutoff,))
 
     # ---- reading
     def accuracy(self, since: int, lo_s: int = 300, hi_s: int = 1200, max_uncertainty_s: int = 90) -> dict[str, dict]:

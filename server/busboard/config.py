@@ -51,6 +51,7 @@ class Config:
     boards_idle_sync_interval_s: int
     boards_idle_lookahead_s: int
     boards: dict[str, BoardConfig]
+    position_log_radius_m: float = 1500
 
 
 def load_config(path: Path | None = None) -> Config:
@@ -102,6 +103,7 @@ def load_config(path: Path | None = None) -> Config:
                               bus_scan=bool(b.get("bus_scan", True)))
             for name, b in boards.get("devices", {}).items()
         },
+        position_log_radius_m=float(logs.get("position_log_radius_m", 1500)),
     )
 
 
