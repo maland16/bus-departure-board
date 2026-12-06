@@ -127,6 +127,30 @@ looks once every 90 s. The dashboard shows each board's sightings over the last 
 `bus_scan_ms` and `wifi_networks` for each wake-up. To stop the scans (each costs ~1.5 s of WiFi on sync wake-ups),
 set `bus_scan = false` for the board. The board picks this up at its next sync.
 
+**Analyzing the sightings.** `busboard.sightings_gui` is a desktop app (PySide6 + pyqtgraph, in the `gui` dependency
+group, which the server never installs) that lines up, for each bus passing the board's stop in a date range, when
+each source said it got there:
+
+```sh
+uv run --group gui python -m busboard.sightings_gui data-vps   # "Sync from VPS" in the window runs the rsync above
+```
+
+| Source | Where from | Resolution |
+| - | - | - |
+| Board | the shown prediction logged just before each successful sync (`predictions`, `telemetry`) | ~6 min syncs; the log is every 2 min, so up to 2 min older than what was served |
+| GP Metro | its own TripUpdate time for the stop, from the archived feeds | 2 min |
+| GPS | when the bus's path enters/leaves a radius around the stop (`vehicle_positions`, else archived positions); with 2-min fixes it often only passes near it, and its closest point counts | 30 s log, 2 min archive |
+| Observed departure | `observed_departures` (from the feed's stop status) | 30 s |
+| WiFi | `bus_sightings`, grouped per bus visit, with the board's scans just before and after | ~90 s wake-ups |
+
+Every difference shown is source - reference event (GPS arrival by default): > 0 means that source said later.
+Predictions are taken as they stood when the bus came, or a set number of minutes before. Tabs: a timeline of the
+passes, the differences over time with their spread, a sortable table (CSV export), one pass's predictions, GPS
+distance and WiFi signal over time, and error by how far ahead predictions were made. Load the stops around the
+board too (585 across the street, 147, 148): the board hears buses there, and their sightings then get a pass of
+their own. The archive is parsed once per stop and day into `<data dir>/analysis-cache/`. Sightings from fw 1bca3ec
+are stamped up to ~4 s late on wake-ups without a sync (31b1a9f fixes it).
+
 ### Firmware updates
 
 Boards download new firmware over a local WiFi network (a phone hotspot) when their sync asks them to; the whole

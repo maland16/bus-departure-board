@@ -76,7 +76,9 @@ one whose night sync ran past 04:00 and a new OTA image's first boot (the `bw` o
 
 Each bus in `b` (`[bus, rssi, channel]`: the SSID after "Metro ", at most 7 printable ASCII characters, other bytes
 sent as `?`; dBm; WiFi channel) becomes a row in `busboard.db` `bus_sightings`, timed `t + bus_scan_at_ms / 1000`,
-with the board's configured stop. The sightings themselves don't go to Grafana.
+with the board's configured stop. The sightings themselves don't go to Grafana. To compare them with where the buses
+were, the server also logs the positions of buses near each board's stop every 30 s (`vehicle_positions`; see
+server/README.md, which also covers the analyzer, `busboard.sightings_gui`).
 
 **`display_mode`**: 0 none, 1 live data, 2 night time (no longer used), 3 unavailable (low battery or stale data)
 

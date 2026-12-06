@@ -12,6 +12,10 @@ dependencies = [
 
 [dependency-groups]
 dev = ["pytest>=8"]
+gui = [
+    "pyqtgraph>=0.14.0",
+    "pyside6-essentials>=6.12.1",
+]
 
 [build-system]
 requires = ["hatchling"]
