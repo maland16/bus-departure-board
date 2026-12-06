@@ -20,7 +20,8 @@ if [ ! -f "$CONFIG" ]; then
 fi
 
 rsync -a --delete \
-  --exclude '.venv/' --exclude 'data/' --exclude 'data-pi/' --exclude '__pycache__/' --exclude '.pytest_cache/' \
+  --exclude '.venv/' --exclude 'data/' --exclude 'data-pi/' --exclude 'data-vps/' --exclude '__pycache__/' \
+  --exclude '.pytest_cache/' \
   --include 'config.example.toml' --exclude 'config.toml' --exclude 'config.*.toml' \
   "$HERE/" "$TARGET:busboard/"
 rsync -a "$CONFIG" "$TARGET:busboard/config.toml"
