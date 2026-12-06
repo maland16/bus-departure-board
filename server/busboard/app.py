@@ -7,7 +7,8 @@ The boards sync here over LTE (POST /v1/boards/<device>/sync, see boards.py): th
 busboard.db and on to Grafana, and they get the stop's departures back.
 
 Work, all off the request path:
-  every realtime_poll_interval_s  fetch the realtime feeds, note departures seen in vehicle positions,
+  every realtime_poll_interval_s  fetch the realtime feeds, note departures seen in vehicle positions, log
+                                  the positions of buses near the boards' stops (for the WiFi sightings),
                                   compute every stop's departures once into the payloads the boards get
                                   (and every log_interval_s, also log the predictions and archive the feeds)
   every static_check_interval_s   check for a new static feed
@@ -35,6 +36,7 @@ from .departures import Departure, board_departures, compute_departures
 from .drift import DriftModel
 from .observe import DepartureObserver
 from .payload import build_payload
+from .positions import near, parse_fixes
 from .realtime import RealtimeFeed, RealtimeSnapshot
 from .static_gtfs import StaticFeed, StaticIndex
 from .store import Store
@@ -70,6 +72,7 @@ _match_dip_logged = False
 _last_logged: int | None = None  # when predictions were last logged and the feeds archived
 _payloads: dict[str, dict] = {}  # stop code -> the payload last computed
 cycle_status: dict = {"at": None, "took_ms": None, "error": None, "logged_rows": None}
+_last_position_error: str | None = None
 
 
 def _index() -> StaticIndex:
@@ -242,6 +245,25 @@ def _observe_departures(idx: StaticIndex, now: int):
     observer.forget_older_than(now - 2 * 3600)
 
 
+def _log_positions(idx: StaticIndex):
+    """Store the fixes of buses near the boards' stops, to compare with the boards' WiFi sightings."""
+    global _last_position_error
+    error = None
+    try:
+        centers = [idx.stop_coords[sid] for sid in {idx.stop_id_for(b.stop) for b in cfg.boards.values() if b.stop}
+                   if sid in idx.stop_coords]
+        if centers and cfg.position_log_radius_m > 0:
+            store.record_positions(near(parse_fixes(realtime.snapshot.vehicle_positions_raw), centers,
+                                        cfg.position_log_radius_m))
+    except Exception as e:  # a bad feed or a full disk mustn't cost the boards their departures
+        error = f"{type(e).__name__}: {e}"
+        if error != _last_position_error:
+            log.exception("could not log vehicle positions")
+    if error != _last_position_error:
+        events.write("position_log_error" if error else "position_log_recovered", error=error)
+        _last_position_error = error
+
+
 def _archive_feeds(idx: StaticIndex, now: int):
     snap = realtime.snapshot
     meta = {
@@ -271,6 +293,7 @@ def _cycle():
             return
         now = int(time.time())
         _observe_departures(idx, now)
+        _log_positions(idx)
         log_due = _last_logged is None or now - _last_logged >= cfg.log_interval_s - cfg.realtime_poll_interval_s / 2
         rt = _display_realtime()
         live = realtime_is_live(now)

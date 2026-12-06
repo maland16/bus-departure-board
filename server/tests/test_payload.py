@@ -91,3 +91,30 @@ def test_dashboard_before_anything_loaded(tmp_path, monkeypatch):
     app.static.index = None
     page = TestClient(app.app).get("/")
     assert page.status_code == 200 and "Needs attention" in page.text and "static schedule" in page.text
+
+
+def test_cycle_logs_positions_near_the_boards_stops(tmp_path, monkeypatch, index):
+    from test_positions import position_feed
+
+    app = load_app(tmp_path, monkeypatch)  # the example config's board is at 1117
+    app.static.index = index
+    now = local(2026, 11, 6, 17, 55)
+    monkeypatch.setattr(app.time, "time", lambda: now)
+    vp = position_feed([{"id": "1404", "trip": "T_STOP", "ts": now - 5, "lat": 43.6570, "lon": -70.2610, "speed": 3},
+                        {"id": "2027", "ts": now - 5, "lat": 43.6900, "lon": -70.2900}])  # ~4 km away
+    monkeypatch.setattr(app.realtime, "refresh",
+                        lambda: setattr(app.realtime, "snapshot",
+                                        RealtimeSnapshot(trip_updates_fetched_at=now - 5, vehicle_positions_raw=vp)))
+    app._cycle()
+    app._cycle()  # the same report again: stored once
+    rows = app.store._db.execute("SELECT vehicle_id, ts, trip_id, speed FROM vehicle_positions").fetchall()
+    assert [tuple(r) for r in rows] == [("1404", now - 5, "T_STOP", 3.0)]
+    assert app.cycle_status["error"] is None and app._last_position_error is None
+
+    # A feed that doesn't parse is logged once and doesn't stop the cycle
+    monkeypatch.setattr(app.realtime, "refresh",
+                        lambda: setattr(app.realtime, "snapshot",
+                                        RealtimeSnapshot(trip_updates_fetched_at=now - 5, vehicle_positions_raw=b"\xff")))
+    app._cycle()
+    assert app.cycle_status["error"] is None and app._last_position_error
+    assert "1117" in app._payloads
