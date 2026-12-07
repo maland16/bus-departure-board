@@ -88,3 +88,41 @@ def test_warm_start_from_stored_rows(index):
              "stop_sequence": 2, "src": 2, "raw_est": T0 + 1800, "actual": T0 + 1980} for lead in (1800, 1200, 600)]
     assert m.warm_start(index, rows) == 3
     assert m.offset(m.key_of(index, "T_STOP", "0:1117"), T0 + 1980)[0] > 0
+
+
+def test_status_and_corrections_are_safe_while_the_cycle_learns(index):
+    """The cycle thread learns (record/resolve/prune) while /health, the dashboard and ?debug=true read
+    the model from request threads: reading mustn't fail with "changed size during iteration"."""
+    import sys
+    import threading
+    import time
+
+    m = DriftModel(shrink_departures=0)
+    stop = threading.Event()
+    errors = []
+
+    def learn():
+        i = 0
+        try:
+            while not stop.is_set():
+                teach(m, index, "T_STOP", 60, stop_id=f"0:S{i}")  # a new key each time
+                teach(m, index, "T_STOP", 60)  # and more samples on one key
+                m.prune(T0)
+                i += 1
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)  # switch threads as often as possible
+    t = threading.Thread(target=learn)
+    t.start()
+    try:
+        end = time.monotonic() + 0.5
+        while time.monotonic() < end and not errors:
+            m.status(index, T0 + 1800)
+            m.correct(index, [dep("T_STOP", T0 + 2400)], T0 + 1800)
+    finally:
+        stop.set()
+        t.join()
+        sys.setswitchinterval(old)
+    assert not errors

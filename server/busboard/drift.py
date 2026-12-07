@@ -16,6 +16,8 @@ ahead 2.16 vs 2.01 min, with the buses it left uncorrected at short range still 
 from __future__ import annotations
 
 import collections
+import functools
+import threading
 from dataclasses import dataclass, field
 
 from .departures import SRC_ORIGIN, SRC_STOP, Departure
@@ -32,6 +34,16 @@ MAX_ERROR_S = 600
 MAX_OBS_UNCERTAINTY_S = 90  # departure-time window (+/-) we trust enough to learn from
 
 
+def _locked(method):
+    """The update cycle's thread learns while request threads (/health, the dashboard, ?debug=true)
+    read: one at a time, or a read can hit a dict or deque in the middle of a change."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 @dataclass
 class DriftModel:
     window_s: int = 3 * 3600  # learn from departures in the last few hours
@@ -41,6 +53,8 @@ class DriftModel:
     _pending: dict[tuple, list[tuple[int, int, tuple]]] = field(default_factory=dict)
     # (route_id, direction_id, stop_id) -> deque of (actual, lead_s, error_s, departure_key)
     _samples: dict[tuple, collections.deque] = field(default_factory=lambda: collections.defaultdict(collections.deque))
+    # Reentrant: correct() and status() call offset()
+    _lock: threading.RLock = field(default_factory=threading.RLock, repr=False, compare=False)
 
     @staticmethod
     def key_of(index: StaticIndex, trip_id: str, stop_id: str) -> tuple | None:
@@ -49,6 +63,7 @@ class DriftModel:
         t = index.trips.get(trip_id)
         return (t.route_id, t.direction_id, stop_id) if t else None
 
+    @_locked
     def record(self, index: StaticIndex, departures: list[Departure], now: int) -> None:
         """Remember raw (uncorrected) predictions, to score once the bus is seen leaving."""
         for d in departures:
@@ -60,6 +75,7 @@ class DriftModel:
                 self._pending.setdefault((d.service_date, d.trip_id, d.stop_sequence, d.stop_id), []).append(
                     (now, d.est, key))
 
+    @_locked
     def resolve(self, obs) -> None:
         """An observed departure (observe.ObservedDeparture): turn its pending predictions into samples."""
         preds = self._pending.pop((obs.service_date, obs.trip_id, obs.stop_sequence, obs.stop_id), None)
@@ -72,6 +88,7 @@ class DriftModel:
             if MIN_LEAD_S <= lead <= MAX_LEAD_S and abs(est - actual) <= MAX_ERROR_S:
                 self._samples[key].append((actual, lead, est - actual, dep))
 
+    @_locked
     def warm_start(self, index: StaticIndex, rows: list[dict]) -> int:
         """Rebuild samples from stored predictions + observed departures (Store.drift_training),
         so a restart doesn't lose hours of learning. Returns how many samples were added."""
@@ -91,6 +108,7 @@ class DriftModel:
             q.extend(ordered)
         return added
 
+    @_locked
     def prune(self, now: int) -> None:
         cutoff = now - self.window_s
         for q in self._samples.values():
@@ -99,6 +117,7 @@ class DriftModel:
         # Predictions for departures never observed (bus not seen, or canceled)
         self._pending = {k: v for k, v in self._pending.items() if v[-1][0] >= cutoff}
 
+    @_locked
     def offset(self, key: tuple, now: int) -> tuple[float, int]:
         """(offset in seconds, departures it's based on): how much later than predicted buses leave here."""
         q = self._samples.get(key)
@@ -117,6 +136,7 @@ class DriftModel:
         n = len(deps)
         return max(-self.max_shift_s, min(self.max_shift_s, total / count * n / (n + self.shrink_departures))), n
 
+    @_locked
     def correct(self, index: StaticIndex, departures: list[Departure], now: int) -> list[Departure]:
         """Shift realtime-based estimates by the learned offset (in place), keeping timepoint holds."""
         offsets: dict[tuple, float] = {}
@@ -140,6 +160,7 @@ class DriftModel:
         departures.sort(key=lambda d: (d.est, d.route))
         return departures
 
+    @_locked
     def status(self, index: StaticIndex, now: int) -> dict:
         out = {}
         for key in self._samples:
