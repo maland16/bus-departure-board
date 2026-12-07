@@ -227,7 +227,9 @@ is uploaded last, so the server never offers a half-copied image.
 - **Still to do for the PowerFeather** (not OTA-specific):
   - ~~Board pins~~ (done: `board-config.h`, the same header positions except the e-paper's CS on D12, since D11 is
     GPIO45 there, a strapping pin).
-  - Battery and solar: the A0/A1 ADC readings become the PowerFeather-SDK fuel gauge and supply readings.
+  - Battery and solar: the driver is in `battery-driver.cpp` (PowerFeather-SDK charger and fuel gauge readings, charger set
+    up on every boot). Still to do: telemetry for the new readings (battery current, charge %), and a guard against
+    a charger reset between wake-ups.
   - ~~Build profile~~ (done: `powerfeather_v2` in `sketch.yaml`, `Revision=V2,USBMode=default`). The
     PowerFeather-SDK library goes in it with the battery driver.
   - Power: check LiFePO4 support on V2 (`Generic_LFP`), and whether the 1 A 3V3 buck-boost handles modem and WiFi

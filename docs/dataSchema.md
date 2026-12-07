@@ -18,7 +18,7 @@ The request uses short keys to keep the cellular payload small; the mapping is `
 
 | Field | Meaning |
 | - | - |
-| `solar_v`, `battery_v` | Voltages sampled at boot (sent as mV, `sv`/`bv`) |
+| `solar_v`, `battery_v` | Voltages sampled at boot (sent as mV, `sv`/`bv`). Adafruit Feather boards read them through resistor dividers. PowerFeather boards read the panel from the charger's ADC and the cell from the fuel gauge; `solar_v` is then whatever supplies the board, USB's ~4.9 V on the bench |
 | `chip_temp_c` | ESP32 internal temperature, reads a few degrees above the enclosure air (sent as 0.1 °C, `tc`) |
 | `display_mode` | What's on the screen, see below (`dm`) |
 | `display_result` | What this wake-up did to the screen, see below (`dr`) |

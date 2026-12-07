@@ -61,15 +61,16 @@ bool isNightTime(void) {
 /**
  * Wait for a serial monitor to connect, but only if we're plugged into a
  * computer. In the field USB never mounts, so this costs USB_MOUNT_GRACE_MS
- * instead of a fixed delay on every wake-up.
+ * instead of a fixed delay on every wake-up. Returns whether USB mounted, i.e.
+ * whether we're plugged into a computer.
  */
-void waitForSerialMonitor(void) {
+bool waitForSerialMonitor(void) {
 #if ARDUINO_USB_MODE == 0 // USB-OTG (TinyUSB), the Feather's default
   while (!USB && millis() < USB_MOUNT_GRACE_MS) {
     delay(5);
   }
   if (!USB) {
-    return; // not plugged into a computer
+    return false; // not plugged into a computer
   }
   const uint32_t usbMountedMs = millis();
 
@@ -79,8 +80,10 @@ void waitForSerialMonitor(void) {
   Serial.printf("USB mounted after %lu ms, serial monitor %s after %lu ms\n",
                 (unsigned long)usbMountedMs, Serial ? "connected" : "not connected",
                 (unsigned long)millis());
+  return true;
 #else
   delay(1000); // Hardware CDC mode, just give the serial client time to connect
+  return false; // can't tell
 #endif
 }
 
@@ -113,7 +116,7 @@ void setup() {
   esp_task_wdt_add(NULL); // this task is watched from here on; the drivers feed it
 
   Serial.begin(SERIAL_BAUD);
-  waitForSerialMonitor();
+  const bool onUsb = waitForSerialMonitor();
   Serial.println("--- DEPARTURE BOARD STARTUP ---");
 
   initClock();
@@ -128,7 +131,7 @@ void setup() {
   initDisplayDriver();
 
   // If battery voltage is too low, go to sleep and hope for sun
-  initBatteryDriver();
+  initBatteryDriver(onUsb);
   printVoltages();
   if (isBatteryBelowCutoffVoltage() && !otaConfirming()) {
     lowBatteryHelper();

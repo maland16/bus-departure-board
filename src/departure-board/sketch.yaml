@@ -31,6 +31,7 @@ profiles:
       - platform: esp32:esp32 (3.3.12)
         platform_index_url: https://espressif.github.io/arduino-esp32/package_esp32_index.json
     libraries:
+      - PowerFeather-SDK (2.1.4)
       - GxEPD2 (1.6.9)
       - Adafruit GFX Library (1.12.6)
       - Adafruit BusIO (1.17.4)
