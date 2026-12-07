@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from .boards import DISPLAY_RESULTS, OTA_ERRORS, OTA_STATES, SYNC_RESULTS
+from .boards import DISPLAY_RESULTS, OTA_ERRORS, OTA_STATES, SYNC_RESULTS, public_modem
 
 STATS_TTL_S = 60
 EVENTS_SHOWN = 25
@@ -75,9 +75,12 @@ def _recent_events(log_dir: Path, n: int) -> list[dict]:
             continue
         for line in reversed(lines):
             try:
-                out.append(json.loads(line))
+                ev = json.loads(line)
             except ValueError:
                 continue
+            if isinstance(ev.get("modem"), dict):  # board_identity: the page is public
+                ev["modem"] = public_modem(ev["modem"])
+            out.append(ev)
             if len(out) >= n:
                 return out
     return out

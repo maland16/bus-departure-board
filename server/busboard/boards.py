@@ -6,7 +6,8 @@ POST /v1/boards/<device>/sync, header X-Board-Token, JSON body from the firmware
   fw       firmware git hash
   hw       the hardware it was built for (the core's build.board, e.g. ADAFRUIT_FEATHER_ESP32S3_NOPSRAM)
   mode     0 = the modem sleeps in PSM between syncs, 1 = it's powered off
-  modem    {fw, imei, iccid}  first sync after a power-on only
+  modem    {fw, imei, iccid}  first sync after a power-on only (status() shows only the IDs' last 4
+           digits: /health is public)
   ota      while an update is in progress: {ver, st, err, n} (OTA_STATES, OTA_ERRORS, failed attempts)
   wakes    one record per wake-up since the last successful sync, oldest first, with the short
            keys in WAKE_FIELDS / LTE_FIELDS / OTA_FIELDS / BUS_WIFI_FIELDS (lte only on wake-ups that
@@ -449,9 +450,17 @@ class BoardRegistry:
         return {name: {
             "stop": b.cfg.stop, "last_sync_age_s": round(now - b.last_sync_at) if b.last_sync_at else None,
             "syncs": b.syncs, "fw": b.fw, "hw": b.hw, "wanted_fw": b.cfg.fw or None, "mode": b.mode,
-            "modem": b.modem, "ota": b.ota, "ota_blocked": b.ota_blocked, "ota_until": b.cfg.ota_until,
+            "modem": public_modem(b.modem), "ota": b.ota, "ota_blocked": b.ota_blocked, "ota_until": b.cfg.ota_until,
             "last_wakes": b.last_wakes, "last_ctl": b.last_ctl, "dropped": b.dropped,
         } for name, b in self.boards.items()}
+
+
+def public_modem(modem: dict | None) -> dict | None:
+    """The modem's identity for the status page and /health, which anyone can read: the IMEI and the
+    SIM's ICCID cut to their last 4 digits (the full values are in the event log on disk)."""
+    if not modem:
+        return modem
+    return {k: f"…{v[-4:]}" if k in ("imei", "iccid") and len(v) > 4 else v for k, v in modem.items()}
 
 
 def _reported_ota(v) -> dict | None:

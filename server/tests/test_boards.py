@@ -21,6 +21,7 @@ from conftest import local, trip_updates
 
 DEVICE = "departure-board-001"
 TOKEN = "change-me"  # as in config.example.toml
+IMEI, ICCID = "864000000000123", "89012600000000006789"  # made up, the real lengths
 
 
 def wake(t, synced=False, **over):
@@ -304,7 +305,7 @@ def test_sync_auth(app):
 def test_sync_round_trip(app):
     client = TestClient(app.app)
     now = int(app.time.time())
-    body = sync_body([wake(now - 90), wake(now, synced=True)], modem={"fw": "1951B08", "imei": "123", "iccid": "8944"})
+    body = sync_body([wake(now - 90), wake(now, synced=True)], modem={"fw": "1951B08", "imei": IMEI, "iccid": ICCID})
     r = client.post(f"/v1/boards/{DEVICE}/sync", json=body, headers={"X-Board-Token": TOKEN})
     assert r.status_code == 200, r.text
     resp = r.json()
@@ -316,12 +317,17 @@ def test_sync_round_trip(app):
     # The records are stored and the board is known
     assert app.store.telemetry_counts_since(now - 3600)[DEVICE]["wakes"] == 2
     st = app.boards.status(now)[DEVICE]
-    assert st["syncs"] == 1 and st["fw"] == "abc1234" and st["modem"]["imei"] == "123" and st["last_wakes"] == 2
-    assert client.get("/health").json()["boards"][DEVICE]["last_sync_age_s"] == 0
+    assert st["syncs"] == 1 and st["fw"] == "abc1234" and st["last_wakes"] == 2
+    # The modem's IDs are only shown cut short: /health and the dashboard are public
+    assert st["modem"] == {"fw": "1951B08", "imei": "…0123", "iccid": "…6789"}
+    health = client.get("/health")
+    assert health.json()["boards"][DEVICE]["last_sync_age_s"] == 0
+    assert IMEI not in health.text and ICCID not in health.text
     assert not [p for p in app.problems(now) if "Board" in p]
     # The dashboard shows it
     html = client.get("/").text
     assert DEVICE in html and "310410" in html and "3.31 V batt" in html
+    assert IMEI not in html and ICCID not in html
 
 
 def test_sync_with_bus_sightings_and_scan_switch(app):
