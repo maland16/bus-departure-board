@@ -302,6 +302,12 @@ def test_sync_auth(app):
     assert r.status_code == 400
 
 
+def test_no_api_docs_on_the_open_internet(app):
+    client = TestClient(app.app)
+    for path in ("/docs", "/redoc", "/openapi.json"):
+        assert client.get(path).status_code == 404, path
+
+
 def test_sync_round_trip(app):
     client = TestClient(app.app)
     now = int(app.time.time())

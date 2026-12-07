@@ -329,7 +329,8 @@ async def lifespan(_app: FastAPI):
         t.cancel()
 
 
-app = FastAPI(title="busboard", lifespan=lifespan)
+# No /docs, /redoc or /openapi.json: the server is on the open internet, and they'd list every endpoint
+app = FastAPI(title="busboard", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
 
 # ---- status ----------------------------------------------------------------
