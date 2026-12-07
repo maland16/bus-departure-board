@@ -330,6 +330,19 @@ def test_sync_round_trip(app):
     assert IMEI not in html and ICCID not in html
 
 
+def test_records_are_filed_under_the_urls_device(app):
+    """The body's "device" is optional (only a mismatch is refused): the URL says which board it is."""
+    client = TestClient(app.app)
+    now = int(app.time.time())
+    body = sync_body([wake(now - 90, bw=bus_scan(("2104", -71, 6))), wake(now, synced=True)])
+    del body["device"]
+    r = client.post(f"/v1/boards/{DEVICE}/sync", json=body, headers={"X-Board-Token": TOKEN})
+    assert r.status_code == 200, r.text
+    counts, sightings = app.store.telemetry_counts_since(now - 3600), app.store.sightings_since(now - 3600)
+    assert set(counts) == {DEVICE} and counts[DEVICE]["wakes"] == 2  # none under ""
+    assert set(sightings) == {DEVICE} and sightings[DEVICE]["sightings"] == 1
+
+
 def test_payload_preview_changes_nothing(app):
     """GET .../payload needs no token: it mustn't overwrite what the board was last told (last_ctl
     sets how long it may go quiet before that's a problem)."""

@@ -164,12 +164,13 @@ def _num(v, name: str):
     raise BadSync(f"{name} is not a number")
 
 
-def wake_rows(body: dict, received_at: int) -> list[dict]:
+def wake_rows(body: dict, received_at: int, device: str | None = None) -> list[dict]:
     """Every wake record in a sync body, expanded. Records without a usable time are spread one
-    second apart just before received_at, so their order survives."""
+    second apart just before received_at, so their order survives. device: the board the sync came
+    from (its URL); the body's own "device" field is optional."""
     if not isinstance(body, dict) or body.get("v") != SYNC_VERSION:
         raise BadSync("not a v1 sync")
-    device = str(body.get("device", ""))
+    device = device or str(body.get("device", ""))
     fw = str(body.get("fw", "unknown"))[:40]
     wakes = body.get("wakes", [])
     if not isinstance(wakes, list):
@@ -345,7 +346,7 @@ class BoardRegistry:
     def ingest(self, device: str, body: dict, received_at: int) -> list[dict]:
         """Store (and forward) the wake records of one sync; returns the expanded rows."""
         board = self.boards[device]
-        rows = wake_rows(body, received_at)
+        rows = wake_rows(body, received_at, device)
         new = self.store.record_telemetry(rows)  # re-sent records aren't stored or forwarded twice
         self.store.record_sightings([s for r in new for s in sighting_rows(r, board.cfg.stop)])
         if self.grafana:
