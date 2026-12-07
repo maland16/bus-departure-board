@@ -225,9 +225,8 @@ is uploaded last, so the server never offers a half-copied image.
   firmware does the rollback itself, and `hw` gating means neither gets the other's image.
 - **Swapping a board means a USB flash anyway**, since it's new hardware.
 - **Still to do for the PowerFeather** (not OTA-specific):
-  - Board pins: `LTE_PWRKEY_PIN (5)` is a raw GPIO number, and GPIO5 is the PowerFeather charger's INT line. Use `D5`
-    (GPIO15 there).
-  - Display pins: `EPD_CS/DC/RST/BUSY` are raw GPIO 11/10/9/6. Use the `D11/D10/D9/D6` labels.
+  - ~~Board pins~~ (done: `board-config.h`, the same header positions except the e-paper's CS on D12, since D11 is
+    GPIO45 there, a strapping pin).
   - Battery and solar: the A0/A1 ADC readings become the PowerFeather-SDK fuel gauge and supply readings.
   - Build: add a `powerfeather_v2` profile in `sketch.yaml` (fqbn `esp32:esp32:esp32s3_powerfeather:Revision=V2`
     plus the PowerFeather-SDK library).

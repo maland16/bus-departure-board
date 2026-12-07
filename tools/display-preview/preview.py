@@ -34,7 +34,7 @@ def build() -> Path:
     exe = BUILD / "preview"
     sources = [HERE / "main.cpp", FW / "display-driver.cpp", GFX / "Adafruit_GFX.cpp",
                FW / "src/third-party/QRCode/src/rm_qrcode.c"]
-    deps = sources + [FW / "display-driver.h", *HERE.glob("stubs/*.h")]
+    deps = sources + [FW / "display-driver.h", FW / "board-config.h", *HERE.glob("stubs/*.h")]
     if exe.exists() and exe.stat().st_mtime > max(p.stat().st_mtime for p in deps):
         return exe
     BUILD.mkdir(exist_ok=True)
@@ -42,7 +42,9 @@ def build() -> Path:
     for src in sources:
         obj = BUILD / (src.stem + ".o")
         cc = ["gcc", "-std=c11"] if src.suffix == ".c" else ["g++", "-std=c++17"]
-        subprocess.run([*cc, "-O1", "-w", "-DARDUINO=100", "-I", str(HERE / "stubs"), "-I", str(FW), "-I", str(GFX),
+        # board-config.h needs a board; the pins don't matter for drawing
+        subprocess.run([*cc, "-O1", "-w", "-DARDUINO=100", "-DARDUINO_ADAFRUIT_FEATHER_ESP32S3_NOPSRAM",
+                        "-I", str(HERE / "stubs"), "-I", str(FW), "-I", str(GFX),
                         "-c", str(src), "-o", str(obj)], check=True)
         objs.append(str(obj))
     subprocess.run(["g++", *objs, "-o", str(exe)], check=True)

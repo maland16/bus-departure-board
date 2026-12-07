@@ -12,15 +12,15 @@ From the module's Hv1.0 schematic (ModuleFun/MBee-IOT-7080G on GitHub). Pin numb
 | Module pin | Function | Connects to | Notes |
 | - | - | - | - |
 | 1 | VCC | 3.3 V rail | Straight into the modem's VBAT (2.7-4.8 V), no regulator on the module. Size the rail for ~0.5 A TX bursts |
-| 2 | TXD (module out) | ESP32 RX (`LTE_RX_PIN`, Feather `RX` = GPIO38) | Level-shifted to VCC, so 3.3 V logic |
-| 3 | RXD (module in) | ESP32 TX (`LTE_TX_PIN`, Feather `TX` = GPIO39) | |
-| 9 | PWR | `LTE_PWRKEY_PIN` (default D5 = GPIO5) | Drives an NPN that pulls the modem's PWRKEY low: **active HIGH** from the ESP32. Floats/low safely during deep sleep |
+| 2 | TXD (module out) | ESP32 RX (`LTE_RX_PIN`: `RX`, GPIO38 on the Feather, GPIO42 on the PowerFeather) | Level-shifted to VCC, so 3.3 V logic |
+| 3 | RXD (module in) | ESP32 TX (`LTE_TX_PIN`: `TX`, GPIO39 on the Feather, GPIO44 on the PowerFeather) | |
+| 9 | PWR | `LTE_PWRKEY_PIN`: D5 (GPIO5 on the Feather, GPIO15 on the PowerFeather) | Drives an NPN that pulls the modem's PWRKEY low: **active HIGH** from the ESP32. Floats/low safely during deep sleep |
 | 10 | GND | GND | |
 | 12 | STATUS | `LTE_STATUS_PIN` (optional, -1 = not wired) | Through an inverting LED stage, polarity to confirm on the bench |
 | 15 | NETLIGHT | not used | Network LED |
 | 19, 20 | ADC, RI | not used | |
 
-There is no DTR or RESET pin. The pins are `#define`s at the top of `lte-modem.h`. Antennas: u.FL for LTE (needed)
+There is no DTR or RESET pin. The pins for each board are `#define`s in `board-config.h`. Antennas: u.FL for LTE (needed)
 and GNSS (unused). Nano SIM slot on the module.
 
 ## What a sync does

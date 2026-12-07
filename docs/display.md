@@ -27,15 +27,16 @@ The product page also notes that dense graphics can look grainy at 30-50°C, and
 - **Refresh timing:** GxEPD2 prints how long each refresh takes to serial, e.g. `_Update_Full : 4xxxxxx` (in microseconds).
 - **What's drawn:** the firmware gets the stop's departures as JSON in each LTE sync with the board server (`POST /v1/boards/<device>/sync`, see `server/README.md`) and draws them as text with the Adafruit GFX FreeSans fonts, in portrait (`setRotation(3)`). The layout is in `drawScreen()` in `display-driver.cpp`.
 
-## Wiring (Adafruit ESP32-S3 Feather)
+## Wiring
 
-From the `EPD_*` defines in `src/departure-board/display-driver.cpp`:
+From the `EPD_*_PIN` defines in `src/departure-board/board-config.h`. The two boards use the same header positions
+except CS: on the PowerFeather, D11 is GPIO45, a strapping pin, so CS moves to D12.
 
-| Display | Feather pin |
-| - | - |
-| CS | GPIO 11 |
-| DC | GPIO 10 |
-| RST | GPIO 9 |
-| BUSY | GPIO 6 |
-| SCK | SCK (GPIO 36) |
-| MOSI / DIN | MO (GPIO 35) |
+| Display | Adafruit ESP32-S3 Feather | ESP32-S3 PowerFeather V2 |
+| - | - | - |
+| CS | D11 (GPIO 11) | **D12** (GPIO 12) |
+| DC | D10 (GPIO 10) | D10 (GPIO 18) |
+| RST | D9 (GPIO 9) | D9 (GPIO 17) |
+| BUSY | D6 (GPIO 6) | D6 (GPIO 16) |
+| SCK | SCK (GPIO 36) | SCK (GPIO 39) |
+| MOSI / DIN | MO (GPIO 35) | MO (GPIO 40) |

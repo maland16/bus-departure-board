@@ -4,18 +4,17 @@
 #include <Arduino.h>
 #include <Client.h>
 
+#include "board-config.h"
 #include "wake-stats.h"
 
 // ---- Wiring (see docs/lte.md) --------------------------------------------
 // ModuleFun SIM7080G module on the XBee footprint, powered from the 3.3 V rail.
 // Its pin 2 (TXD) goes to LTE_RX_PIN, pin 3 (RXD) to LTE_TX_PIN. Pin 9 "PWR"
-// drives a transistor that pulls the modem's PWRKEY low, so it is ACTIVE HIGH
-// from here and can be left low (or floating) while we deep sleep.
+// drives a transistor that pulls the modem's PWRKEY low, so LTE_PWRKEY_PIN is
+// ACTIVE HIGH from here and can be left low (or floating) while we deep sleep.
+// LTE_STATUS_PIN is module pin 12, through an inverting LED stage (-1 = not
+// wired). The pins for each board are in board-config.h.
 #define LTE_SERIAL Serial1
-#define LTE_RX_PIN (RX)          // Feather ESP32-S3: GPIO38
-#define LTE_TX_PIN (TX)          // Feather ESP32-S3: GPIO39
-#define LTE_PWRKEY_PIN (5)       // D5
-#define LTE_STATUS_PIN (-1)      // module pin 12, through an inverting LED stage; -1 = not wired
 #define LTE_BAUD (115200)
 
 // Build with -DLTE_AT_DEBUG (or uncomment) to echo every AT exchange on Serial
