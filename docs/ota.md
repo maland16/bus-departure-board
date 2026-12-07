@@ -228,7 +228,7 @@ is uploaded last, so the server never offers a half-copied image.
   - ~~Board pins~~ (done: `board-config.h`, the same header positions except the e-paper's CS on D12, since D11 is
     GPIO45 there, a strapping pin).
   - Battery and solar: the A0/A1 ADC readings become the PowerFeather-SDK fuel gauge and supply readings.
-  - Build: add a `powerfeather_v2` profile in `sketch.yaml` (fqbn `esp32:esp32:esp32s3_powerfeather:Revision=V2`
-    plus the PowerFeather-SDK library).
+  - ~~Build profile~~ (done: `powerfeather_v2` in `sketch.yaml`, `Revision=V2,USBMode=default`). The
+    PowerFeather-SDK library goes in it with the battery driver.
   - Power: check LiFePO4 support on V2 (`Generic_LFP`), and whether the 1 A 3V3 buck-boost handles modem and WiFi
     peaks (or feed the modem from VBAT).
