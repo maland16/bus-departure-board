@@ -374,15 +374,20 @@ class BoardRegistry:
             self.events.write("board_dropped_records", device=device)
         return rows
 
-    def control(self, device: str, payload: dict | None, now: int) -> dict:
-        """The ctl block for a sync response."""
-        board = self.boards[device]
-        sync_in = self.cfg.boards_default_sync_interval_s
+    def sync_interval(self, payload: dict | None, now: int) -> int:
+        """Seconds until a board with this payload should sync again: the idle interval when no bus
+        is due within boards_idle_lookahead_s."""
         deps = (payload or {}).get("deps") or []
         upcoming = [d["t"] for d in deps if d.get("t", 0) >= now]
         if not upcoming or upcoming[0] - now > self.cfg.boards_idle_lookahead_s:
-            sync_in = self.cfg.boards_idle_sync_interval_s
-        ctl = {"sync_in": sync_in, "ota": self.ota_offer(device, now), "bus_scan": board.cfg.bus_scan}
+            return self.cfg.boards_idle_sync_interval_s
+        return self.cfg.boards_default_sync_interval_s
+
+    def control(self, device: str, payload: dict | None, now: int) -> dict:
+        """The ctl block for a sync response (remembered as what the board was last told)."""
+        board = self.boards[device]
+        ctl = {"sync_in": self.sync_interval(payload, now), "ota": self.ota_offer(device, now),
+               "bus_scan": board.cfg.bus_scan}
         board.last_ctl = ctl
         return ctl
 

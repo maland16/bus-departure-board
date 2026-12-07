@@ -330,6 +330,22 @@ def test_sync_round_trip(app):
     assert IMEI not in html and ICCID not in html
 
 
+def test_payload_preview_changes_nothing(app):
+    """GET .../payload needs no token: it mustn't overwrite what the board was last told (last_ctl
+    sets how long it may go quiet before that's a problem)."""
+    client = TestClient(app.app)
+    now = int(app.time.time())
+    board = app.boards.get(DEVICE)
+    r = client.get(f"/v1/boards/{DEVICE}/payload")
+    assert r.status_code == 200 and r.json()["ctl"] == {"sync_in": 360, "ota": None}
+    assert board.last_ctl is None
+    client.post(f"/v1/boards/{DEVICE}/sync", json=sync_body([wake(now, synced=True)]), headers={"X-Board-Token": TOKEN})
+    told = board.last_ctl
+    assert told["sync_in"] == 360
+    client.get(f"/v1/boards/{DEVICE}/payload")
+    assert board.last_ctl is told
+
+
 def test_sync_with_bus_sightings_and_scan_switch(app):
     client = TestClient(app.app)
     now = int(app.time.time())

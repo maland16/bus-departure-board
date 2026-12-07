@@ -454,7 +454,8 @@ def board_firmware(device: str, ver: str, request: Request):
 
 @app.get("/v1/boards/{device}/payload")
 def board_payload(device: str):
-    """What the board would get back right now (without a token: departures are public anyway)."""
+    """What the board would get back right now (without a token: departures are public anyway).
+    Only a preview: it doesn't change what the server remembers telling the board (last_ctl)."""
     board = boards.get(device)
     if board is None:
         raise HTTPException(404, "unknown board")
@@ -462,7 +463,7 @@ def board_payload(device: str):
     payload = _board_payload(board.cfg.stop, now)
     if payload is None:
         raise HTTPException(404, f"stop {board.cfg.stop} isn't being served")
-    return {**payload, "ctl": {"sync_in": boards.control(device, payload, now)["sync_in"], "ota": None}}
+    return {**payload, "ctl": {"sync_in": boards.sync_interval(payload, now), "ota": None}}
 
 
 @app.get("/stops/{code}/departures")
