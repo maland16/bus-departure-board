@@ -51,25 +51,37 @@ WakeStats wakeStats = {};
 
 RTC_DATA_ATTR static uint32_t nextSyncEpoch = 0;
 RTC_DATA_ATTR static uint8_t syncFailures = 0;
+RTC_DATA_ATTR static SyncResult lastFailure = SYNC_NOT_ATTEMPTED;
 RTC_DATA_ATTR static bool identitySent = false;
 
 static char requestBody[REQUEST_BUFFER_BYTES];
 static char responseBody[RESPONSE_BUFFER_BYTES];
 
 bool isSyncDue(void) {
-  if (!haveBoardData() || !getRTCValid()) return true;
+  // Nothing scheduled yet: the first wake-up after power-on
+  if (nextSyncEpoch == 0) return true;
   // nextSyncEpoch is set from the server's sync_in after a good sync, or
-  // pushed out by the backoff after a failed one
+  // pushed out by the backoff after a failed one. Before the clock has been set
+  // it counts from power-on (the ESP32's clock runs through deep sleep), so the
+  // backoff holds then too: a board that couldn't sync at all used to retry on
+  // every wake-up (bench 2026-12-08, no SIM).
   return rtc.getEpoch() >= nextSyncEpoch;
+}
+
+uint8_t syncFailureCount(void) {
+  return syncFailures;
+}
+
+SyncResult lastSyncFailure(void) {
+  return lastFailure;
 }
 
 // Counted from when this wake-up booted, not from now: the sync ends ~10-15 s
 // into the wake-up, and counting from there made every later wake-up boot a few
 // seconds short of it, so a 360 s sync_in synced every 5th 90 s wake-up (7.5
 // min) instead of every 4th. The interval in effect is intervalS rounded up to
-// whole wake-up ticks.
+// whole wake-up ticks. Works before the clock is set too (see isSyncDue).
 static void scheduleNextSync(uint32_t intervalS) {
-  if (!getRTCValid()) return;
   const uint32_t bootEpoch = rtc.getEpoch() - millis() / 1000;
   nextSyncEpoch = bootEpoch + intervalS;
 }
@@ -278,6 +290,7 @@ static bool applyResponse(size_t len) {
 
 static void recordFailure(SyncResult why) {
   wakeStats.syncResult = why;
+  lastFailure = why;
   if (syncFailures < UINT8_MAX) syncFailures++;
   Serial.printf("Sync failed (%d), %u in a row\n", (int)why, syncFailures);
 

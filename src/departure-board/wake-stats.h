@@ -21,6 +21,7 @@ enum SyncResult {
   SYNC_NO_PDP = 4,         // registered but no data connection
   SYNC_HTTP_FAILED = 5,    // TCP/HTTP transport error or non-2xx
   SYNC_BAD_RESPONSE = 6,   // 2xx but the body wasn't a payload we understand
+  SYNC_NO_SIM = 7,         // the modem has no usable SIM (+CPIN not READY)
 };
 
 // Everything measured about the modem during one sync. All times in ms from

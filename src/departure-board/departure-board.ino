@@ -247,7 +247,17 @@ void nightTimeSleepHelper(void) {
 
 void updateDisplay(void) {
   if (!haveBoardData()) {
-    return; // nothing received since power-on, leave the screen alone
+    // Nothing received since power-on. Until a sync has failed, leave the screen
+    // alone; after that say so, rather than leave up whatever the panel showed
+    // before the power-on (old departures, counting down from long ago).
+    if (syncFailureCount() > 0 && lastDisplayedMode != DISPLAY_MODE_UNAVAILABLE) {
+      Serial.println("No departures yet and the sync failed; showing unavailable image.");
+      char url[64];
+      showUnavailableImage(stopPageUrl(url, sizeof(url)),
+                           lastSyncFailure() == SYNC_NO_SIM ? "No SIM card" : "No connection");
+      lastDisplayedMode = DISPLAY_MODE_UNAVAILABLE;
+    }
+    return;
   }
 
   const uint32_t dataAge = getTimeSinceLastUpdate();

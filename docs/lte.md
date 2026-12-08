@@ -32,8 +32,9 @@ and GNSS (unused). Nano SIM slot on the module.
    failed (`lte_wake_ms` ≥ 7000 in telemetry). The long pulse wakes a modem in PSM too; if the modem is
    still registered afterwards it counts as a PSM wake, not a cold boot, so the configuration isn't rewritten
    (re-sending the band/mode settings makes a registered modem search for the network again).
-2. `lteAttach()`: after a cold boot, write the configuration (below); wait for `+CEREG` 1/5 (60 s, or 180 s the first
-   time ever, when the modem scans every band); check PSM is on and read the grant (`+CPSMRDP`); wait for `+CSQ` to
+2. `lteAttach()`: after a cold boot, write the configuration (below); check the SIM (`+CPIN: READY`, up to 6 s while
+   the modem reads the card; without a usable one the sync stops there as `SYNC_NO_SIM`, 7); wait for `+CEREG` 1/5
+   (60 s, or 180 s on the first try after a power-on until the first attach, when the modem scans every band); check PSM is on and read the grant (`+CPSMRDP`); wait for `+CSQ` to
    show the cell's signal, which lags registration by ~3 s after a wake-up (`lte_cell_ms`; it carries on after 15 s
    without one); `AT+CNACT=0,1` for the data connection unless it's still up.
 3. `lteReadDiagnostics()`: `AT+CSQ`, `AT+CPSI?`, `AT+CBC` into the telemetry.
@@ -78,12 +79,15 @@ AT+CSCLK=0                               no UART sleep (there's no DTR to wake i
 Display wake-ups every 90 s (`DISPLAY_WAKE_SECONDS`); a sync when the server's `sync_in` has elapsed (default 360 s,
 `[boards] default_sync_interval_s`; 1350 s when the stop has nothing within 2 h). Bounded to 90..1350 s by the
 firmware (`SYNC_INTERVAL_MAX_S`): 1350 s is 15 wake-ups, as many records as the 16-slot wake log can hold for one sync,
-and one failed sync after it still leaves the departures under 30 min old. A sync is forced when there are no
-departures or no clock yet.
+and one failed sync after it still leaves the departures under 30 min old. The first wake-up after a power-on
+syncs; from then on the schedule (or the backoff below) decides, before the clock has been set as well (it then counts
+from power-on).
 
 After a failed sync the board keeps drawing from the departures it has (for up to 30 min, then "Data stale") and retries
 at the normal interval; after 3 failures every 15 min, after 6 every 30 min; after 4 the modem is powered off and cold
-booted at the next try (`lte_forced_resets`).
+booted at the next try (`lte_forced_resets`). A board that has had no departures since power-on shows the unavailable
+screen after its first failed sync ("No SIM card", or "No connection"), rather than whatever the panel showed before.
+When the modem doesn't answer at all, no shut-down commands are sent to it (each would wait out its timeout).
 
 ## Data use
 

@@ -77,7 +77,7 @@ BUS_ID_BAD_CHARS = re.compile(r"[^\x20-\x7e]")
 STRING_FIELDS = {"lte_cell", "lte_tac", "lte_operator"}  # kept in busboard.db, not sent to Grafana
 # Values telemetry enums take, for the dashboard
 SYNC_RESULTS = {0: "no sync", 1: "ok", 2: "modem dead", 3: "no network", 4: "no data connection",
-                5: "http failed", 6: "bad response"}
+                5: "http failed", 6: "bad response", 7: "no SIM"}
 DISPLAY_RESULTS = {0: "not attempted", 1: "refreshed", 2: "unchanged", 3: "sync failed", 4: "bad data"}
 OTA_STATES = {0: "none", 1: "requested", 2: "downloading", 3: "applied", 4: "failed", 5: "rolled back",
               6: "downloaded"}

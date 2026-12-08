@@ -23,7 +23,7 @@ The request uses short keys to keep the cellular payload small; the mapping is `
 | `display_mode` | What's on the screen, see below (`dm`) |
 | `display_result` | What this wake-up did to the screen, see below (`dr`) |
 | `synced` | 1 when this wake-up did an LTE sync |
-| `sync_result` | 0 no sync, 1 ok, 2 modem didn't answer, 3 no network, 4 no data connection, 5 HTTP failed, 6 bad response (`sy`) |
+| `sync_result` | 0 no sync, 1 ok, 2 modem didn't answer, 3 no network, 4 no data connection, 5 HTTP failed, 6 bad response, 7 no usable SIM (`sy`) |
 | `http_code` | Status of the sync request (negative = transport error, 0 = no sync) (`hc`) |
 | `sync_in_s` | The interval the server asked for in that sync (`si`) |
 | `time_since_last_update_s` | Age of the departures the board has: seconds since the server generated them (`da`) |

@@ -36,6 +36,9 @@ static TinyGsmSim7080::GsmClientSim7080 gsmClient(modem, 0);
 #define LTE_FIRST_REGISTER_TIMEOUT_MS (180000) // the first attach on a new SIM/site can scan every band
 #define LTE_PDP_TIMEOUT_MS (30000)
 #define LTE_POWER_OFF_WAIT_MS (3000)
+// How long to wait for the SIM's status after a power-on: the modem answers
+// "SIM busy" (or nothing) until it has read the card, ~1 s after AT+CFUN=1
+#define LTE_SIM_WAIT_MS (6000)
 
 // 3GPP timer encodings for AT+CPSMS (bits 8-6 unit, 5-1 value):
 // T3412 (periodic TAU) "00100001" = 1 x 1 h; T3324 (active time) "00000001" = 1 x 2 s
@@ -47,8 +50,19 @@ static TinyGsmSim7080::GsmClientSim7080 gsmClient(modem, 0);
 RTC_DATA_ATTR static LteMode lteMode = LTE_MODE_PSM;
 RTC_DATA_ATTR static bool lteEverAttached = false;
 RTC_DATA_ATTR static uint8_t forcedResets = 0;
+// The long first-attach timeout has been used since power-on. It's for a new
+// SIM's first band scan; once it has run out, the next tries wait the normal
+// LTE_REGISTER_TIMEOUT_MS (a board without a usable SIM spent 3.5 min awake on
+// every try, bench 2026-12-08).
+RTC_DATA_ATTR static bool longAttachTried = false;
 
 static bool uartStarted = false;
+// What this wake-up's session got as far as, so lteSleep() only undoes what was
+// done: a modem that never answered gets no AT commands (each would wait out its
+// timeout), and no data connection means nothing to deactivate
+static bool modemAnswered = false;
+static bool pdpUp = false;
+static bool tcpOpened = false;
 
 // For the PSM watch (LTE_PSM_DEBUG): how this wake-up found the modem
 static const char *wakePath = "";
@@ -59,12 +73,25 @@ static bool psmWatchArmed = false;
 // AT helpers
 // ---------------------------------------------------------------------------
 
+// With AT+CMEE=2 a failed command ends in "+CME ERROR: <reason>" rather than
+// "ERROR". TinyGSM's waitResponse() only recognises that in its debug builds, so
+// without this a failing command waited out its whole timeout (bench: 5 s for
+// AT+CNACT=0,0). Matched as the third response; the reason is left on the line.
+#define LTE_CME_ERROR GF("+CME ERROR:")
+
 // Send a command, wait for a `prefix` reply and copy the rest of that line into
-// `out`. Also eats the trailing OK.
+// `out`. Also eats the trailing OK. On an error reply `out` gets the reason
+// (e.g. "SIM not inserted") and it returns false.
 static bool atQuery(const char *cmd, const char *prefix, char *out, size_t outLen, uint32_t timeoutMs = 2000) {
   modem.sendAT(cmd);
-  if (modem.waitResponse(timeoutMs, prefix) != 1) {
+  const int8_t r = modem.waitResponse(timeoutMs, prefix, GFP(GSM_ERROR), LTE_CME_ERROR);
+  if (r != 1) {
     if (out) out[0] = '\0';
+    if (r == 3) {
+      String reason = modem.stream.readStringUntil('\n');
+      reason.trim();
+      if (out) strlcpy(out, reason.c_str(), outLen);
+    }
     return false;
   }
   String line = modem.stream.readStringUntil('\n');
@@ -76,7 +103,9 @@ static bool atQuery(const char *cmd, const char *prefix, char *out, size_t outLe
 
 static bool atOk(const char *cmd, uint32_t timeoutMs = 2000) {
   modem.sendAT(cmd);
-  return modem.waitResponse(timeoutMs) == 1;
+  const int8_t r = modem.waitResponse(timeoutMs, GFP(GSM_OK), GFP(GSM_ERROR), LTE_CME_ERROR);
+  if (r == 3) modem.stream.readStringUntil('\n');
+  return r == 1;
 }
 
 // Split a comma separated reply in place (quotes stripped); returns field count
@@ -137,6 +166,7 @@ bool lteWake(LteStats &stats) {
   startUart();
   const uint32_t start = millis();
   stats.coldBoot = false;
+  modemAnswered = true; // until the last try below fails
 
   // Already awake? (power-cycle mode that didn't actually power down, or a
   // network that kept it out of PSM)
@@ -171,6 +201,7 @@ bool lteWake(LteStats &stats) {
     if (!pollAt(LTE_BOOT_WAIT_MS)) {
       stats.wakeMs = millis() - start;
       Serial.println("LTE: modem not responding");
+      modemAnswered = false;
       return false;
     }
   }
@@ -205,7 +236,9 @@ bool lteWake(LteStats &stats) {
 static bool atConfig(const char *cmd, uint32_t timeoutMs = 2000) {
   String data;
   modem.sendAT(cmd);
-  if (modem.waitResponse(timeoutMs, data) == 1) return true;
+  const int8_t r = modem.waitResponse(timeoutMs, data, GFP(GSM_OK), GFP(GSM_ERROR), LTE_CME_ERROR);
+  if (r == 1) return true;
+  if (r == 3) data += modem.stream.readStringUntil('\n');
   data.replace("\r\n", " ");
   data.trim();
   Serial.printf("LTE: AT%s failed: %s\n", cmd, data.c_str());
@@ -314,13 +347,53 @@ static uint32_t waitForCell(void) {
   return millis() - start;
 }
 
+// Whether there's a SIM the modem can use (+CPIN: READY). Without one it never
+// registers, and waiting for that took the whole registration timeout; the modem
+// knows within ~1 s of starting (bench 2026-12-08: "+CPIN: NOT INSERTED").
+// Returns 1 ready, 0 no usable SIM (absent, failed, or locked with a PIN), -1
+// couldn't tell (then registration is tried as before).
+static int checkSim(char *why, size_t whyLen) {
+  const uint32_t start = millis();
+  char line[40];
+  while (millis() - start < LTE_SIM_WAIT_MS) {
+    // A reply, or the "+CPIN: NOT INSERTED" the modem sends by itself at start-up
+    if (atQuery("+CPIN?", "+CPIN:", line, sizeof(line))) {
+      if (strcmp(line, "READY") == 0) return 1;
+      strlcpy(why, line, whyLen); // NOT INSERTED, SIM PIN, SIM PUK, ...
+      return 0;
+    }
+    // "+CME ERROR: SIM busy" while it reads the card; the other errors are final
+    if (line[0] && strstr(line, "busy") == NULL) {
+      strlcpy(why, line, whyLen); // SIM not inserted, SIM failure, ...
+      return 0;
+    }
+    esp_task_wdt_reset();
+    delay(250);
+  }
+  strlcpy(why, "no answer", whyLen);
+  return -1;
+}
+
 SyncResult lteAttach(LteStats &stats) {
   uint32_t start = millis();
+  pdpUp = false;
   if (stats.coldBoot) {
     configureModem();
   }
 
-  const uint32_t timeoutMs = lteEverAttached ? LTE_REGISTER_TIMEOUT_MS : LTE_FIRST_REGISTER_TIMEOUT_MS;
+  char simWhy[40] = "";
+  const int sim = checkSim(simWhy, sizeof(simWhy));
+  if (sim == 0) {
+    stats.registerMs = millis() - start;
+    Serial.printf("LTE: no usable SIM (%s) after %lu ms\n", simWhy, (unsigned long)stats.registerMs);
+    return SYNC_NO_SIM;
+  }
+  if (sim < 0) Serial.printf("LTE: SIM status unknown (%s), trying to register anyway\n", simWhy);
+
+  // The long timeout once per power-on, until the first attach
+  const bool longTimeout = !lteEverAttached && !longAttachTried;
+  longAttachTried = true;
+  const uint32_t timeoutMs = longTimeout ? LTE_FIRST_REGISTER_TIMEOUT_MS : LTE_REGISTER_TIMEOUT_MS;
   int stat = -1;
   while (millis() - start < timeoutMs) {
     stat = readRegistration(stats.tac, sizeof(stats.tac), stats.cellId, sizeof(stats.cellId));
@@ -379,6 +452,7 @@ SyncResult lteAttach(LteStats &stats) {
     Serial.printf("LTE: no data connection after %lu ms\n", (unsigned long)stats.pdpMs);
     return SYNC_NO_PDP;
   }
+  pdpUp = true;
   Serial.printf("LTE: data connection up (%lu ms): %s\n", (unsigned long)stats.pdpMs, line);
   return SYNC_OK;
 }
@@ -475,6 +549,7 @@ Client &lteClient(void) {
 }
 
 bool lteConnect(const char *host, uint16_t port, int timeoutS) {
+  tcpOpened = true;
   return gsmClient.connect(host, port, timeoutS) == 1;
 }
 
@@ -484,11 +559,20 @@ bool lteConnect(const char *host, uint16_t port, int timeoutS) {
 
 void lteSleep(bool powerOff) {
   if (!uartStarted) return;
-  gsmClient.stop();
+  if (!modemAnswered) {
+    // Nothing would get an answer; the next lteWake() starts with a power-on
+    // pulse either way (power-cycle mode, or no PSM yet)
+    Serial.println("LTE: modem didn't answer, not shutting it down");
+    return;
+  }
+  if (tcpOpened) gsmClient.stop();
+  tcpOpened = false;
   if (powerOff || lteMode == LTE_MODE_POWER_CYCLE) {
-    atOk("+CNACT=0,0", 5000);
+    if (pdpUp) atOk("+CNACT=0,0", 5000);
+    pdpUp = false;
     modem.sendAT("+CPOWD=1");
     modem.waitResponse(LTE_POWER_OFF_WAIT_MS, GF("NORMAL POWER DOWN"));
+    modemAnswered = false; // off now: a second lteSleep() (forced reset, then the failed sync's) has nothing to do
     Serial.println("LTE: modem powered off");
   } else {
     // Nothing to do: with T3324 at 2 s the modem drops into PSM once the
