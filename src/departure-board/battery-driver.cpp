@@ -27,8 +27,7 @@ static float readVoltageForPin(uint8_t pin, float topOhms, float bottomOhms) {
   return (adcReadingMv / 1000.0f) * dividerRatio;
 }
 
-void initBatteryDriver(bool onUsb) {
-  (void)onUsb;
+void initBatteryDriver(void) {
   pinMode(SOLAR_ADC_PIN, INPUT);
   pinMode(BATTERY_ADC_PIN, INPUT);
   analogReadResolution(12);
@@ -60,8 +59,6 @@ using PowerFeather::Board;
 using PowerFeather::Mainboard;
 using PowerFeather::Result;
 
-// The lowest maintain voltage the charger takes, below USB's 5 V
-#define USB_MAINTAIN_VOLTAGE (4.6f)
 
 static bool powerInitOk = false;
 static bool batteryRead = false;      // batteryVoltage is a reading, not the 0 it starts at
@@ -78,7 +75,7 @@ static bool ok(const char *what, Result result) {
   return true;
 }
 
-void initBatteryDriver(bool onUsb) {
+void initBatteryDriver(void) {
   const uint32_t start = millis();
 
   // Board.init() keeps the charger settings set below across deep sleep, but
@@ -88,16 +85,17 @@ void initBatteryDriver(bool onUsb) {
   // reset itself (its watchdog bit) and if so re-applies the whole configuration,
   // the 3.6 V LiFePO4 charge voltage included: a reset charger targets 4.2 V.
   //
-  // The maintain voltage is the panel's only when the panel is the supply. The
-  // charger can't tell USB from the panel, and above USB's 5 V it cuts the input
-  // current to next to nothing: the board then runs on the battery, and without
-  // one it loses power, and stays off, since the charger (powered from USB) keeps
-  // the setting through the ESP32's resets. So on a computer's USB it's the
-  // charger's floor, 4.6 V, which USB clears. A USB charger (no data) doesn't
-  // mount, so it gets the panel's: don't power a board without its battery that way.
+  // The board charges from the panel only. The charger can't tell USB from the
+  // panel, and the panel's maintain voltage is above USB's 5 V, so on USB it cuts
+  // its input to next to nothing: USB is for data, and the board runs on its
+  // battery. Without a battery it loses power, and stays off until USB is
+  // replugged (the charger, powered from USB, keeps the setting through the
+  // ESP32's resets). Telling USB apart at boot wasn't reliable: after a deep-sleep
+  // wake-up it mounted too late, so most wake-ups got the panel's setting anyway
+  // (bench 2026-12-08).
   powerInitOk = ok("init", Board.init(BATTERY_CAPACITY_MAH, Mainboard::BatteryType::Generic_LFP));
   if (powerInitOk) {
-    ok("set maintain voltage", Board.setSupplyMaintainVoltage(onUsb ? USB_MAINTAIN_VOLTAGE : SOLAR_MAINTAIN_VOLTAGE));
+    ok("set maintain voltage", Board.setSupplyMaintainVoltage(SOLAR_MAINTAIN_VOLTAGE));
     ok("set charge current", Board.setBatteryChargingMaxCurrent(BATTERY_CHARGE_CURRENT_MA));
     ok("enable charging", Board.enableBatteryCharging(true));
 

@@ -141,7 +141,7 @@ on every boot, since a power-on or the restart into a new OTA image brings it ba
 | - | - | - |
 | Battery type | `Generic_LFP`, 15000 mAh | 3.6 V LiFePO4 charge voltage |
 | Charge current | 2000 mA | The charger's maximum; the 10 W panel gives ~2.5 A at the cell's voltage at best |
-| Maintain voltage (VINDPM) | 5.5 V from the panel, 4.6 V on a computer's USB | The charger draws less current to hold its input here: near the 6 V panel's maximum power point. To tune from the readings once it's outdoors |
+| Maintain voltage (VINDPM) | 5.5 V | The charger draws less current to hold its input here: near the 6 V panel's maximum power point. To tune from the readings once it's outdoors |
 
 Things to know about this build:
 - **The 3V3 pin's 1 A is shared** by the ESP32, the display and the modem's ~0.5 A TX bursts. Whether it holds up is
@@ -150,9 +150,11 @@ Things to know about this build:
 - **Low light:** the CN3058E on the Feather build charges with the panel dragged down to ~3.9 V on overcast days. The
   BQ25628E won't pull the panel below its maintain voltage (4.6 V at the lowest), so how the two compare on dark days
   is still to be measured.
-- **USB without a battery:** a maintain voltage above USB's 5 V cuts the charger's input. The firmware drops it to
-  4.6 V when it sees a computer's USB, but a USB charger (no data) doesn't mount and gets 5.5 V; a board without its
-  cell then loses power and stays off until USB is replugged. Don't power a battery-less board from a USB charger.
+- **Charging is from the panel only; USB is for data.** The 5.5 V maintain voltage is above USB's 5 V, so on USB the
+  charger takes next to nothing and the board runs on its cell. **Keep the cell connected on the bench:** a board
+  without one loses power as soon as the firmware sets up the charger, and stays off until USB is replugged (the
+  charger, powered from USB, keeps the setting through the ESP32's resets). With a battery attached, replugging USB
+  doesn't reset the ESP32; press RST if a new upload doesn't start.
 
 ### Header checklist
 

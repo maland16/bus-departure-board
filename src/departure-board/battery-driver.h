@@ -9,11 +9,8 @@
  * Adafruit Feather the sense pins are on ADC2, which is unreliable while WiFi
  * is on (the bus WiFi scan and OTA updates come later). How each board measures
  * its power is in board-config.h.
- * @param onUsb Plugged into a computer's USB (it mounted): the PowerFeather's
- * supply is then USB's 5 V, not the panel, so it doesn't apply the panel's
- * maintain voltage.
  */
-void initBatteryDriver(bool onUsb);
+void initBatteryDriver(void);
 
 // These return the voltages sampled in initBatteryDriver()
 float getSolarVoltage(void);
