@@ -355,6 +355,11 @@ static uint32_t waitForCell(void) {
 static int checkSim(char *why, size_t whyLen) {
   const uint32_t start = millis();
   char line[40];
+  // Errors with a reason ("SIM not inserted"), not a bare ERROR. Only the
+  // power-on path sets this, and a modem that booted without us (the ESP32 reset
+  // mid-session) and was found awake answered ERROR until the 6 s ran out, then
+  // got the 180 s registration wait (bench 2026-12-08).
+  atOk("+CMEE=2");
   while (millis() - start < LTE_SIM_WAIT_MS) {
     // A reply, or the "+CPIN: NOT INSERTED" the modem sends by itself at start-up
     if (atQuery("+CPIN?", "+CPIN:", line, sizeof(line))) {
