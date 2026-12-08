@@ -259,6 +259,23 @@ def to_dark(svg):
         return m.group(1) + DARK.get(m.group(2), m.group(2))
     return re.sub(r'((?:fill|stroke)(?:="|:))(black|#[0-9a-fA-F]{6})', swap, svg)
 
+
+LIGHT_BG, DARK_BG = "#ffffff", "#0d1117"  # GitHub's light and dark page backgrounds
+
+
+def with_background(svg, color, pad=14):
+    """Put the drawing on an opaque panel, padded. GitHub picks the light or dark copy itself
+    (<picture> in the doc), and doesn't always pick the one matching its theme: with its own
+    background, whichever copy it shows stays readable."""
+    m = re.match(r'<svg ([^>]*?)height="([\d.]+)pt" width="([\d.]+)pt" viewBox="([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+)"', svg)
+    if not m:
+        sys.exit("unexpected SVG header from schemdraw: update with_background()")
+    attrs, x, y, w, h = m.group(1), *(float(v) for v in m.group(4, 5, 6, 7))
+    x, y, w, h = x - pad, y - pad, w + 2 * pad, h + 2 * pad
+    head = (f'<svg {attrs}height="{h:g}pt" width="{w:g}pt" viewBox="{x:g} {y:g} {w:g} {h:g}">'
+            f'<rect x="{x:g}" y="{y:g}" width="{w:g}" height="{h:g}" rx="8" fill="{color}" />')
+    return head + svg[m.end() + 1:]
+
 # Rows (y, drawing units) shared by the MCU's right side and the peripherals
 ROW = {"SCK": 8.4, "MOSI": 7.8, "CS": 7.2, "DC": 6.6, "RST": 6.0, "BUSY": 5.4,
        "TX": 3.6, "RX": 3.0, "PWR": 2.4, "STATUS": 1.8}
@@ -618,8 +635,8 @@ def main():
     for b in boards:
         d = draw_adc_dividers(b) if b.power == "adc_dividers" else draw_powerfeather(b)
         svg = d.get_imagedata("svg").decode()
-        outputs[OUT_DIR / b.hw["svg"]] = svg
-        outputs[OUT_DIR / b.hw["svg"].replace(".svg", "-dark.svg")] = to_dark(svg)
+        outputs[OUT_DIR / b.hw["svg"]] = with_background(svg, LIGHT_BG)
+        outputs[OUT_DIR / b.hw["svg"].replace(".svg", "-dark.svg")] = with_background(to_dark(svg), DARK_BG)
     outputs[DOC] = update_doc(DOC.read_text(), boards)
 
     stale = [p for p, content in outputs.items() if not p.exists() or p.read_text() != content]
