@@ -14,3 +14,6 @@ server/data-vps/
 server/config.toml
 server/config.*.toml
 !server/config.example.toml
+
+# Schematic drawing tool (tools/schematics)
+tools/schematics/.venv/

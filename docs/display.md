@@ -32,6 +32,12 @@ The product page also notes that dense graphics can look grainy at 30-50°C, and
 From the `EPD_*_PIN` defines in `src/departure-board/board-config.h`. The two boards use the same header positions
 except CS: on the PowerFeather, D11 is GPIO45, a strapping pin, so CS moves to D12.
 
+The panel connects to the board through an adapter board:
+- **Departure board 1 (Adafruit Feather):** a Waveshare e-Paper Driver HAT (pins SCLK, DIN, CS, DC, RST, BUSY), with its PWR pin tied high so the display is always powered.
+- **Departure board 2 (PowerFeather):** a Good Display DESPI-C02 (pins SCK, SDI, CS, D/C, RES, BUSY, GND, 3.3V).
+
+The full wiring for each board, generated from `board-config.h`, is in [electricalTopology.md](electricalTopology.md).
+
 | Display | Adafruit ESP32-S3 Feather | ESP32-S3 PowerFeather V2 |
 | - | - | - |
 | CS | D11 (GPIO 11) | **D12** (GPIO 12) |

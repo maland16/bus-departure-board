@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Installs git hooks that keep src/departure-board/git-version.h up to date
-# whenever HEAD changes (commit, checkout, merge, rebase/amend).
+# whenever HEAD changes (commit, checkout, merge, rebase/amend), and a pre-commit
+# hook that checks the wiring drawings still match board-config.h
+# (tools/schematics/pre-commit.sh).
 set -euo pipefail
 
 script_dir="$(cd "$(dirname "$0")" && pwd)"
@@ -17,5 +19,14 @@ for hook in post-commit post-checkout post-merge post-rewrite; do
   chmod +x "$path"
   echo "Installed $hook"
 done
+
+path="$hooks_dir/pre-commit"
+if [ -f "$path" ] && ! grep -q "$marker" "$path"; then
+  echo "Skipping pre-commit: a hook not installed by this script already exists"
+else
+  printf '#!/bin/sh\n%s\nexec "$(git rev-parse --show-toplevel)/tools/schematics/pre-commit.sh"\n' "$marker" > "$path"
+  chmod +x "$path"
+  echo "Installed pre-commit"
+fi
 
 "$script_dir/update-git-version.sh"
