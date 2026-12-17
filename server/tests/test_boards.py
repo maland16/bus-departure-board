@@ -1,5 +1,6 @@
 """The boards' sync endpoint: auth, telemetry ingestion, line protocol, control fields."""
 
+import dataclasses
 import importlib
 import os
 import re
@@ -562,7 +563,98 @@ def test_board_silence_is_a_problem(app, utc_server_clock):
     evening = local(2026, 11, 6, 20, 0)
     app.boards.get(DEVICE).last_sync_at = evening - 3600
     assert any("hasn't synced for 60 min" in p for p in app.board_problems(evening))
+    # Still quiet when service ended, so still a problem overnight; not if its night sync came in
+    assert any("hasn't synced for 420 min" in p for p in app.board_problems(local(2026, 11, 7, 2, 0)))
+    app.boards.get(DEVICE).last_sync_at = local(2026, 11, 6, 23, 0)
     assert not app.board_problems(local(2026, 11, 7, 2, 0))  # asleep at night
+
+
+def test_the_night_doesnt_count_as_quiet(app, utc_server_clock):
+    board = app.boards.get(DEVICE)
+    app.started_at = local(2026, 11, 6, 12, 0)
+    board.last_sync_at = local(2026, 11, 6, 23, 0)  # the night's last sync, then asleep until ~04:00
+    assert not app.board_overdue(board, local(2026, 11, 7, 2, 0))
+    assert not app.board_overdue(board, local(2026, 11, 7, 4, 10))  # the first sync may still be coming
+    assert app.board_overdue(board, local(2026, 11, 7, 4, 21))  # 3 x 360 s + 120 s after 04:00
+    assert any("hasn't synced for 321 min" in p for p in app.board_problems(local(2026, 11, 7, 4, 21)))
+
+
+class Pushed:
+    def __init__(self):
+        self.lines = []
+        self.last_error = None
+
+    def push(self, lines):
+        self.lines += lines
+
+
+def test_board_status_goes_overdue_and_back(app, monkeypatch, utc_server_clock):
+    pushed, evs = Pushed(), []
+    monkeypatch.setattr(app, "GRAFANA", True)
+    monkeypatch.setattr(app, "grafana", pushed)
+    monkeypatch.setattr(app.events, "write", lambda event, **fields: evs.append((event, fields)))
+    board = app.boards.get(DEVICE)
+
+    def tick(now):
+        monkeypatch.setattr(app.time, "time", lambda: now)
+        pushed.lines.clear()
+        app._board_status()
+        return next(line for line in pushed.lines if line.startswith(f"board_status,device={DEVICE} "))
+
+    t0 = local(2026, 11, 6, 14, 37)
+    board.last_sync_at = t0
+    assert tick(t0 + 60) == f"board_status,device={DEVICE} in_service=1i,overdue=0i,last_sync_age_s=60i {t0 + 60}000000000"
+    assert "overdue=1i" in tick(t0 + 21 * 60)  # 3 x 360 s + 120 s = 20 min
+    assert "overdue=1i" in tick(t0 + 22 * 60)
+    assert evs == [("board_quiet", {"device": DEVICE, "silent_s": 21 * 60, "last_sync_age_s": 21 * 60})]
+    board.last_sync_at = t0 + 130 * 60
+    assert "overdue=0i" in tick(t0 + 131 * 60)
+    assert [e for e, _ in evs] == ["board_quiet", "board_back"]
+    # After its night sync it sleeps: not in service, not overdue
+    board.last_sync_at = local(2026, 11, 6, 23, 0)
+    assert tick(local(2026, 11, 7, 2, 0)).startswith(f"board_status,device={DEVICE} in_service=0i,overdue=0i,")
+    assert [e for e, _ in evs] == ["board_quiet", "board_back"]
+
+
+def test_a_board_quiet_at_night_stays_overdue_until_it_syncs(app, monkeypatch, utc_server_clock):
+    pushed, evs = Pushed(), []
+    monkeypatch.setattr(app, "GRAFANA", True)
+    monkeypatch.setattr(app, "grafana", pushed)
+    monkeypatch.setattr(app.events, "write", lambda event, **fields: evs.append((event, fields)))
+    board = app.boards.get(DEVICE)
+
+    def tick(now):
+        monkeypatch.setattr(app.time, "time", lambda: now)
+        pushed.lines.clear()
+        app._board_status()
+        return next(line for line in pushed.lines if line.startswith(f"board_status,device={DEVICE} "))
+
+    board.last_sync_at = local(2026, 11, 6, 22, 30)
+    assert "overdue=0i" in tick(local(2026, 11, 6, 22, 45))
+    assert "overdue=1i" in tick(local(2026, 11, 6, 22, 51))
+    # Service ends at 23:00 and starts again at 04:00: neither clears it (no false "resolved" email)
+    assert tick(local(2026, 11, 6, 23, 1)).startswith(f"board_status,device={DEVICE} in_service=0i,overdue=1i,")
+    assert "overdue=1i" in tick(local(2026, 11, 7, 3, 0))
+    assert "overdue=1i" in tick(local(2026, 11, 7, 4, 5))
+    assert [e for e, _ in evs] == ["board_quiet"]
+    # Its silence is only the service hours: 30 min before 23:00 + 5 min after 04:00
+    assert app.board_silence_s(board, local(2026, 11, 7, 4, 5)) == 35 * 60
+    board.last_sync_at = local(2026, 11, 7, 4, 6)
+    assert "overdue=0i" in tick(local(2026, 11, 7, 4, 7))
+    assert [e for e, _ in evs] == ["board_quiet", "board_back"]
+
+
+def test_board_with_alerts_off_is_never_overdue(app, monkeypatch, utc_server_clock):
+    pushed = Pushed()
+    monkeypatch.setattr(app, "GRAFANA", True)
+    monkeypatch.setattr(app, "grafana", pushed)
+    board = app.boards.get(DEVICE)
+    board.cfg = dataclasses.replace(board.cfg, alert=False)
+    board.last_sync_at = local(2026, 11, 6, 10, 0)
+    monkeypatch.setattr(app.time, "time", lambda: local(2026, 11, 6, 14, 0))
+    app._board_status()
+    assert "overdue=0i" in pushed.lines[0] and "in_service=1i" in pushed.lines[0]
+    assert not any("hasn't synced" in p for p in app.board_problems(local(2026, 11, 6, 14, 0)))  # nor in /health
 
 
 def test_dashboard_allows_for_the_idle_interval(app):

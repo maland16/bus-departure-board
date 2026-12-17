@@ -29,6 +29,22 @@ def in_service_hours(now: float, tz: ZoneInfo | None = None) -> bool:
     return SERVICE_HOURS[0] <= hour < SERVICE_HOURS[1]
 
 
+def service_seconds(since: float, until: float, tz: ZoneInfo | None = None) -> float:
+    """How much of the time between two epoch times fell in service hours (04:00-23:00 in tz): the
+    nights, when the boards sleep, don't count."""
+    if until <= since:
+        return 0.0
+    total = 0.0
+    day = dt.datetime.fromtimestamp(since, tz).date()
+    last = dt.datetime.fromtimestamp(until, tz).date()
+    while day <= last:
+        start = dt.datetime.combine(day, dt.time(SERVICE_HOURS[0]), tz).timestamp()
+        end = dt.datetime.combine(day, dt.time(SERVICE_HOURS[1]), tz).timestamp()
+        total += max(0.0, min(end, until) - max(start, since))
+        day += dt.timedelta(days=1)
+    return total
+
+
 _stats_lock = threading.Lock()
 _stats: dict = {"at": 0.0}
 

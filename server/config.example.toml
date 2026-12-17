@@ -97,3 +97,6 @@ fw = ""
 # ota_until = 2026-12-06T18:00:00-05:00
 # Scan for buses' WiFi ("Metro <bus>") on each daytime wake-up and report the buses seen (default true)
 # bus_scan = true
+# Report it as overdue (board_status_overdue = 1 in Grafana, which alerts on it) when it goes quiet in
+# service hours (default true); false for a board on the bench
+# alert = true

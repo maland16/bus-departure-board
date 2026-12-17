@@ -17,6 +17,7 @@ class BoardConfig:
     fw: str = ""                 # the firmware the board should be running ("" = don't care), see docs/ota.md
     ota_until: int | None = None  # epoch s: offer the update until then (None = don't offer it)
     bus_scan: bool = True         # scan for buses' WiFi ("Metro <bus>") on each wake-up (ctl.bus_scan)
+    alert: bool = True            # alert (Grafana's board_status_overdue) when it goes quiet in service hours
 
 
 @dataclass(frozen=True)
@@ -100,7 +101,7 @@ def load_config(path: Path | None = None) -> Config:
         boards={
             name: BoardConfig(device=name, token=str(b.get("token", "")), stop=str(b.get("stop", "")),
                               fw=str(b.get("fw", "")), ota_until=_epoch(b.get("ota_until"), f"{name}.ota_until"),
-                              bus_scan=bool(b.get("bus_scan", True)))
+                              bus_scan=bool(b.get("bus_scan", True)), alert=bool(b.get("alert", True)))
             for name, b in boards.get("devices", {}).items()
         },
         position_log_radius_m=float(logs.get("position_log_radius_m", 1500)),

@@ -236,6 +236,14 @@ def influx_lines(row: dict) -> list[str]:
     return [f"diagnostics,{tags} {_fields(diag)} {ts}"]
 
 
+def board_status_line(device: str, now: float, in_service: bool, overdue: bool, last_sync_age_s: float | None) -> str:
+    """The server's own view of one board, pushed every minute (board_status in Grafana, which alerts on
+    `overdue`). Unlike `diagnostics` it keeps coming while the board is silent, and stops only with the server."""
+    fields = [("in_service", int(in_service)), ("overdue", int(overdue)),
+              ("last_sync_age_s", None if last_sync_age_s is None else int(last_sync_age_s))]
+    return f"board_status,device={_tag(device)} {_fields(fields)} {int(now) * 1_000_000_000}"
+
+
 class GrafanaForwarder:
     """Pushes line-protocol batches to Grafana Cloud from a background thread, so a board's sync
     never waits on Grafana. One retry per batch, unless Grafana refused it (4xx: retrying the same
@@ -457,7 +465,7 @@ class BoardRegistry:
             "stop": b.cfg.stop, "last_sync_age_s": round(now - b.last_sync_at) if b.last_sync_at else None,
             "syncs": b.syncs, "fw": b.fw, "hw": b.hw, "wanted_fw": b.cfg.fw or None, "mode": b.mode,
             "modem": public_modem(b.modem), "ota": b.ota, "ota_blocked": b.ota_blocked, "ota_until": b.cfg.ota_until,
-            "last_wakes": b.last_wakes, "last_ctl": b.last_ctl, "dropped": b.dropped,
+            "last_wakes": b.last_wakes, "last_ctl": b.last_ctl, "dropped": b.dropped, "alert": b.cfg.alert,
         } for name, b in self.boards.items()}
 
 

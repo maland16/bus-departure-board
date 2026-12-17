@@ -118,6 +118,16 @@ and, with `[grafana] enabled`, are forwarded to Grafana Cloud from a background 
 old, which Grafana Cloud would refuse (field reference in [docs/dataSchema.md](../docs/dataSchema.md)). The dashboard's **Boards** section shows each board's last sync, power,
 LTE signal and firmware; `/health` has the same as JSON; `/v1/boards/<device>/payload` shows what a board would get.
 
+**Quiet boards.** A board is *overdue* when, in service hours (04:00-23:00 in the feed's timezone), it hasn't synced
+for three of the intervals it was last given plus 2 min (20 min normally, ~70 min on idle syncs). Only service hours
+count, so the night's sleep doesn't, and a board that's still quiet at 23:00 stays overdue overnight and after 04:00
+until it syncs: the end and start of service never clear it. `/health` lists it under `problems`. Every minute the
+server pushes a `board_status` point per board to Grafana (`in_service`, `overdue`, `last_sync_age_s`; in Prometheus
+`board_status_overdue{device=...}` etc.), and Grafana's alert emails when `overdue` goes to 1 and again when it's
+back to 0. The event log gets `board_quiet` / `board_back`. `alert = false` in a board's `[boards.devices]` table
+(for one on the bench) keeps its `overdue` at 0 and its silence off `/health`. Unlike `diagnostics`, `board_status` stops only when the server
+does, so its absence in Grafana means the server (or the VPS) is down.
+
 **Bus WiFi sightings.** GP Metro buses broadcast WiFi named "Metro <bus>". On every daytime wake-up (90 s) the board
 scans for them and reports the buses in range, with signal strength and channel. The server stores each one in
 `busboard.db` `bus_sightings`, with the stop the board is configured for and the time the scan ended. These are buses

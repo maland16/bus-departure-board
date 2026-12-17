@@ -30,7 +30,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 
 from . import dashboard
 from .archive import EventLog, InputArchive
-from .boards import BadSync, BoardRegistry, GrafanaForwarder
+from .boards import BadSync, BoardRegistry, GrafanaForwarder, board_status_line
 from .config import load_config
 from .departures import Departure, board_departures, compute_departures
 from .drift import DriftModel
@@ -46,6 +46,7 @@ log = logging.getLogger("busboard")
 logging.getLogger("httpx").setLevel(logging.WARNING)  # otherwise every 30 s poll is logged
 
 HOUSEKEEPING_INTERVAL_S = 3600
+BOARD_STATUS_INTERVAL_S = 60
 LOW_DISK_BYTES = 1 << 30
 
 cfg = load_config()
@@ -68,6 +69,7 @@ _static_name: str | None = None  # archived file name of the static version behi
 # morning after). Their buses can linger in the realtime feed as ghosts; that's not a trip_id change.
 _retired_trips: frozenset[str] = frozenset()
 _last_rt_error: str | None = None
+_overdue: dict[str, bool] = {}  # per board, as last pushed (for the board_quiet / board_back events)
 _match_dip_logged = False
 _last_logged: int | None = None  # when predictions were last logged and the feeds archived
 _payloads: dict[str, dict] = {}  # stop code -> the payload last computed
@@ -346,6 +348,7 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(_every(cfg.static_check_interval_s, _static_tick, "static refresh",
                                    first_delay_s=cfg.static_check_interval_s)),
         asyncio.create_task(_every(HOUSEKEEPING_INTERVAL_S, _housekeeping, "housekeeping", first_delay_s=60)),
+        asyncio.create_task(_every(BOARD_STATUS_INTERVAL_S, _board_status, "board status")),
     ]
     yield
     for t in tasks:
@@ -399,6 +402,43 @@ def in_service_hours(now: float) -> bool:
     return dashboard.in_service_hours(now, static.index.tz if static.index else None)
 
 
+def board_silence_s(b, now: float) -> float:
+    """How long a board has been quiet when it should have been syncing: the service hours since its
+    last sync (or the server's start, if it hasn't synced since). The nights don't count, so it doesn't
+    grow while the boards sleep, and one that was quiet when service ended stays quiet until it syncs."""
+    since = b.last_sync_at if b.last_sync_at is not None else started_at
+    return dashboard.service_seconds(since, now, static.index.tz if static.index else None)
+
+
+def board_overdue(b, now: float) -> bool:
+    """Quiet for longer than it should be (never, for a board with alert = false)."""
+    return b.cfg.alert and board_silence_s(b, now) > board_sync_limit_s(b)
+
+
+def _board_status():
+    """Every minute: a board_status point per board to Grafana, whose alert emails when `overdue` goes
+    to 1 and again when it's back to 0 (boards with alert = false always push 0), and a board_quiet /
+    board_back event when that changes. A board quiet at 23:00 stays overdue overnight: only a sync
+    clears it, so the night doesn't send a false "resolved"."""
+    now = time.time()
+    in_service = in_service_hours(now)
+    lines = []
+    for name, b in boards.boards.items():
+        overdue = board_overdue(b, now)
+        was = _overdue.get(name, False)
+        if overdue and not was:
+            events.write("board_quiet", device=name, silent_s=round(board_silence_s(b, now)),
+                         last_sync_age_s=round(now - b.last_sync_at) if b.last_sync_at else None)
+        elif was and not overdue:
+            events.write("board_back", device=name, in_service=in_service,
+                         last_sync_age_s=round(now - b.last_sync_at) if b.last_sync_at else None)
+        _overdue[name] = overdue
+        lines.append(board_status_line(name, now, in_service, overdue,
+                                       now - b.last_sync_at if b.last_sync_at else None))
+    if GRAFANA:
+        grafana.push(lines)
+
+
 def board_problems(now: float) -> list[str]:
     out = []
     if GRAFANA and grafana.last_error:
@@ -408,13 +448,11 @@ def board_problems(now: float) -> list[str]:
             out.append(f"Board {name} has no `stop` in config, so it gets no departures.")
         elif b.cfg.stop not in cfg.stops:
             out.append(f"Board {name} is configured for stop {b.cfg.stop}, which isn't in `stops`.")
-        if not in_service_hours(now):
+        if not board_overdue(b, now):
             continue
-        limit = board_sync_limit_s(b)
         if b.last_sync_at is None:
-            if now - started_at > limit:
-                out.append(f"Board {name} hasn't synced since the server started.")
-        elif now - b.last_sync_at > limit:
+            out.append(f"Board {name} hasn't synced since the server started.")
+        else:
             out.append(f"Board {name} hasn't synced for {int(now - b.last_sync_at) // 60} min.")
     out += boards.ota_problems(int(now))
     return out

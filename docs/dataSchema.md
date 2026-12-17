@@ -13,6 +13,10 @@ Records more than 50 min old when they arrive aren't forwarded, because Grafana 
 practice that's the night's last wake-up (23:00), which goes up with the 04:00 sync. They're still in `busboard.db`;
 `/health` counts them (`grafana.skipped_old`).
 
+The server also pushes its own `board_status` measurement (tagged `device`, server time, every minute, whether or not
+the board is syncing): `in_service` (1 from 04:00 to 23:00 local), `overdue` (1 when the board has gone quiet in
+service hours, see server/README.md "Quiet boards") and `last_sync_age_s`.
+
 The request uses short keys to keep the cellular payload small; the mapping is `WAKE_FIELDS` / `LTE_FIELDS` /
 `OTA_FIELDS` in `boards.py`. Full names:
 
