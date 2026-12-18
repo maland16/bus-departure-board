@@ -92,7 +92,21 @@ void lteHoldPinsForSleep(void);
  */
 void lteForceReset(void);
 
+/**
+ * @brief Hard reset the modem (PWRKEY held through its 12.6 s reset timer) at the
+ * start of the next lteWake(): for one that a power-off and cold boot didn't fix.
+ */
+void lteScheduleHardReset(void);
+
+#ifdef LTE_HARD_RESET_TEST
+/**
+ * @brief Bench only: hard reset the modem now, while it's attached (after a sync).
+ */
+void lteHardResetTest(void);
+#endif
+
 LteMode lteGetMode(void);
 uint8_t lteForcedResets(void);
+uint8_t lteHardResets(void);
 
 #endif // LTE_MODEM_H

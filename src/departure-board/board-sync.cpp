@@ -39,10 +39,16 @@
 
 // While syncs keep failing, try less often (display wake-ups continue from
 // cached data): after SHORT every 15 min, after LONG every 30 min, and after
-// RESET the modem is cold booted in case it's wedged
+// RESET the modem is cold booted in case it's wedged. If that doesn't help, the
+// next try starts with a hard reset (after HARD_RESET failures, then every
+// BETWEEN_HARD_RESETS more: ~2 h apart at 30 min), as does the one after a modem
+// that didn't answer at all. Not for failures that prove the modem works (no SIM,
+// or a reply from the server we couldn't use): a reset can't fix those.
 #define SYNC_FAILURES_BEFORE_SHORT_BACKOFF (3)
 #define SYNC_FAILURES_BEFORE_LONG_BACKOFF (6)
 #define SYNC_FAILURES_BEFORE_MODEM_RESET (4)
+#define SYNC_FAILURES_BEFORE_HARD_RESET (5)
+#define SYNC_FAILURES_BETWEEN_HARD_RESETS (4)
 #define SYNC_SHORT_BACKOFF_S (15 * 60)
 #define SYNC_LONG_BACKOFF_S (30 * 60)
 #define SYNC_DEFAULT_INTERVAL_S (6 * 60)
@@ -306,6 +312,13 @@ static void recordFailure(SyncResult why) {
     Serial.println("Cold booting the modem at the next sync");
     lteForceReset();
   }
+  const bool hardResetTurn = syncFailures >= SYNC_FAILURES_BEFORE_HARD_RESET &&
+      (syncFailures - SYNC_FAILURES_BEFORE_HARD_RESET) % SYNC_FAILURES_BETWEEN_HARD_RESETS == 0;
+  const bool modemWorks = why == SYNC_NO_SIM || why == SYNC_BAD_RESPONSE;
+  if ((hardResetTurn && !modemWorks) || why == SYNC_MODEM_DEAD) {
+    Serial.println("Hard resetting the modem at the next sync");
+    lteScheduleHardReset();
+  }
 }
 
 bool syncWithServer(bool powerOffModem) {
@@ -316,8 +329,14 @@ bool syncWithServer(bool powerOffModem) {
   lte.forcedResets = lteForcedResets();
   bool fresh = false;
 
+#ifdef LTE_HARD_RESET_TEST
+  // Bench only: every sync starts with a hard reset (docs/lte.md "Hard reset")
+  lteScheduleHardReset();
+#endif
   esp_task_wdt_reset();
-  if (!lteWake(lte)) {
+  const bool woke = lteWake(lte);
+  lte.hardResets = lteHardResets();
+  if (!woke) {
     recordFailure(SYNC_MODEM_DEAD);
     lte.totalMs = millis() - sessionStart;
     return false;
@@ -381,6 +400,11 @@ bool syncWithServer(bool powerOffModem) {
     }
   }
 
+#ifdef LTE_HARD_RESET_TEST
+  // ...and one more on the modem while it's on and registered, the state a hung
+  // modem is in (on a board without PSM the one above always finds it off)
+  lteHardResetTest();
+#endif
   lteSleep(powerOffModem);
   lte.totalMs = millis() - sessionStart;
   return fresh;

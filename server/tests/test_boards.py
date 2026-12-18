@@ -33,7 +33,7 @@ def wake(t, synced=False, **over):
             "wk": 320, "rg": 1500, "cl": 2900, "pd": 800, "ht": 2300, "tt": 5000, "cb": 0, "psm": 1, "rssi": -71,
             "ber": 99,
             "rsrp": -95, "rsrq": -10, "sinr": 12, "band": 12, "cell": "1A2B3C", "tac": "1234", "op": "310410",
-            "mv": 3290, "tx": 1800, "rx": 900, "fb": 0, "fr": 0})
+            "mv": 3290, "tx": 1800, "rx": 900, "fb": 0, "fr": 0, "hd": 1, "hr": 2})
     w.update(over)
     return w
 
@@ -86,6 +86,7 @@ def test_influx_lines():
     fields = dict(f.split("=") for f in line.split(" ")[1].split(","))
     assert fields["lte_total_ms"] == "5000i" and fields["lte_cell_ms"] == "2900i" and fields["lte_rsrp"] == "-95i"
     assert fields["modem_v"] == "3.290" and fields["lte_band"] == "12i"
+    assert fields["lte_hard_reset"] == "1i" and fields["lte_hard_resets"] == "2i"
     # Not forwarded: the duplicate mV reading, and the strings (operator, cell, TAC: busboard.db has them)
     assert not {"modem_mv", "download_ms", "lte_operator", "lte_cell", "lte_tac"} & set(fields)
 

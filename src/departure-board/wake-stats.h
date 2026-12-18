@@ -50,6 +50,8 @@ struct LteStats {
   uint16_t bytesRx;       // HTTP response bytes
   uint8_t failuresBeforeSync; // syncs in a row that failed before this one
   uint8_t forcedResets;   // modem cold boots forced by failures since power-on
+  bool hardReset;         // this sync began with a hard reset (PWRKEY held through the modem's reset timer)
+  uint8_t hardResets;     // hard resets since power-on
 };
 
 // One OTA download attempt over WiFi (docs/ota.md), on wake-ups that tried

@@ -85,7 +85,10 @@ from power-on).
 
 After a failed sync the board keeps drawing from the departures it has (for up to 30 min, then "Data stale") and retries
 at the normal interval; after 3 failures every 15 min, after 6 every 30 min; after 4 the modem is powered off and cold
-booted at the next try (`lte_forced_resets`). A board that has had no departures since power-on shows the unavailable
+booted at the next try (`lte_forced_resets`). If the try after that fails too, the next one starts with a **hard
+reset** (`lte_hard_reset`, `lte_hard_resets`), and so does every 4th failure after it (~2 h apart) and the try after
+one where the modem didn't answer at all; not after failures that show the modem works (no SIM, or a server reply the
+board couldn't use). A board that has had no departures since power-on shows the unavailable
 screen after its first failed sync ("No SIM card", or "No connection"), rather than whatever the panel showed before.
 When the modem doesn't answer at all, no shut-down commands are sent to it (each would wait out its timeout).
 
@@ -113,3 +116,47 @@ pay-as-you-go rate makes that a dollar or two a month.
   the factory timers) despite the cold-boot configuration, and the modem simply never slept.
 - A rise in `brownout_count` after the modem went in means the 3.3 V rail sags under TX bursts.
 - Activate the SIM in the Hologram dashboard first; an inactive SIM registers and then gets no data session (`SYNC_NO_PDP`, 4).
+
+### Hard reset
+
+The SIM7080G has no RESET pin. Holding PWRKEY low past its internal reset timer resets it: 12.6 s in SIMCom's Hardware
+Design V1.04 (§3.2.1, "The PWRKEY pin has its own reset function"), 15 s in V1.03. The firmware holds it for 16 s
+(`LTE_HARD_RESET_HOLD_MS`). It's the last resort after failed syncs (see "Sync schedule and failures"), because nothing
+else on the board can take the modem's power away: on 2026-12-17 board 001's modem stopped passing data for 3.5 h,
+through a forced power-off and cold boot, until its power was cycled by hand.
+
+The datasheet doesn't say what the modem does while PWRKEY is held that long: past 1.2 s it's a power-off pulse, and
+past ~1 s on a modem that's off, a power-on pulse. So the firmware polls AT throughout the hold and logs every change,
+then waits for it to settle (answering without a break for 5 s, at most 20 s after the release). Only a modem silent
+for 15 s after its last answer, or not settled by then, gets the power-on pulse (a pulse over 1.2 s to a modem that came back by itself would switch it off).
+
+Bench test (board 002 with its SIM, on USB serial):
+
+    arduino-cli compile --profile powerfeather_v2 src/departure-board \
+      --build-property "compiler.cpp.extra_flags=-DLTE_HARD_RESET_TEST"
+
+With `LTE_HARD_RESET_TEST` every sync starts with a hard reset, and does another after the HTTP exchange, on the
+modem while it's on and registered (the state a hung modem is in). Watch for, per sync:
+- `LTE: hard reset ...: modem answers AT / silent` (the state it was in: in PSM between syncs it's normally silent),
+  then the `... ms into the hold:` lines: when it stopped and started answering while PWRKEY was still held.
+- `N ms after the release: answers AT` / `stopped answering`, then `settled N ms after the release`, or
+  `not settled N ms after the release (silent), powering on` (the reset left it off).
+- `LTE: registered after the hard reset` (or `powered on by the hard reset`, then the cold-boot configuration) and a
+  normal sync: `lte_hard_reset=1`.
+Two starting states are easy to get: off (the first sync after the cell is connected: the modem gets power but stays
+off until a PWRKEY pulse; on a board without PSM, before every sync) and on and registered (the test's second reset).
+A modem that has really hung can't be made to order on the bench; the field will tell, through `lte_hard_reset` on
+the sync that recovers.
+
+Results (board 002, AT&T B12, no PSM, 2026-12-17, 12 resets):
+- **On and registered:** it answers AT until 12.6 s into the hold (12622-12634 ms every time), so the hold doesn't
+  power it off at 1.2 s as a short pulse would. Then it reboots by itself: answering again at 15 s (still held) or 3 s
+  after the release, and registered (+CEREG 0,5) within ~12 s of the release. 6 of 6, no power-on pulse needed.
+- **Off:** the hold powers it on (answering at ~3.3 s; the first time after the cell was connected, 6.9 s), then
+  resets it at ~13.4 s (the timer seems to count from power-on, ~0.8 s into the press); it answers again ~2.4 s later
+  or ~1.2 s after the release. Going on at the first answer failed 2 of 3 times: still booting and not registered, it
+  got the cold-boot configuration, and stopped answering for the rest of the sync. Hence the settle: answering
+  without a break for 5 s (`LTE_HARD_RESET_SETTLE_MS`). With it: 3 of 3, already registered (no configuration needed).
+- A single missed AT answer turns up at the same points of every boot (~3.5 s in, ~6.7 s in): most likely the boot
+  URCs landing on the reply. The settle just starts over.
+- Cost: ~25-28 s from the press to settled, on the syncs that do one.

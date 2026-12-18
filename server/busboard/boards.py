@@ -67,7 +67,7 @@ LTE_FIELDS = {
     "cb": "lte_cold_boot", "psm": "lte_psm", "rssi": "lte_rssi", "ber": "lte_ber", "rsrp": "lte_rsrp",
     "rsrq": "lte_rsrq", "sinr": "lte_sinr", "band": "lte_band", "cell": "lte_cell", "tac": "lte_tac",
     "op": "lte_operator", "mv": "modem_mv", "tx": "lte_bytes_tx", "rx": "lte_bytes_rx",
-    "fb": "sync_failures_before", "fr": "lte_forced_resets",
+    "fb": "sync_failures_before", "fr": "lte_forced_resets", "hd": "lte_hard_reset", "hr": "lte_hard_resets",
 }
 OTA_FIELDS = {"wf": "ota_wifi_ms", "ws": "ota_wifi_rssi", "er": "ota_err", "dm": "ota_download_ms", "kb": "ota_kb"}
 BUS_WIFI_FIELDS = {"ms": "bus_scan_ms", "at": "bus_scan_at_ms", "n": "wifi_networks"}

@@ -59,6 +59,8 @@ LTE fields, on wake-ups that synced (the `lte` object in the request):
 | `lte_bytes_tx`, `lte_bytes_rx` | Request and response sizes (`tx` is 0 when the TCP connect failed) (`tx`, `rx`) |
 | `sync_failures_before` | Syncs in a row that failed before this one (`fb`) |
 | `lte_forced_resets` | Modem cold boots forced by repeated failures since power-on (`fr`) |
+| `lte_hard_reset` | 1 when this sync began with a hard reset of the modem (PWRKEY held 16 s, [lte.md](lte.md)) (`hd`) |
+| `lte_hard_resets` | Modem hard resets since power-on (`hr`) |
 
 OTA fields, on wake-ups that tried an OTA download over WiFi (the `oa` object, [ota.md](ota.md)):
 

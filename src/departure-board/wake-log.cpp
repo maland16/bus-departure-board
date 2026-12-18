@@ -104,6 +104,8 @@ void wakeLogToJson(JsonArray wakes) {
       lte["rx"] = l.bytesRx;
       lte["fb"] = l.failuresBeforeSync;
       lte["fr"] = l.forcedResets;
+      lte["hd"] = (int)l.hardReset;
+      lte["hr"] = l.hardResets;
     }
     if (r.ota.attempted) {
       JsonObject oa = w["oa"].to<JsonObject>();
