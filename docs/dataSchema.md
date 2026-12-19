@@ -45,7 +45,7 @@ LTE fields, on wake-ups that synced (the `lte` object in the request):
 
 | Field | Meaning |
 | - | - |
-| `lte_wake_ms` | PWRKEY pulse (or power-on) until the modem answered `AT` (`wk`) |
+| `lte_wake_ms` | PWRKEY pulse (or power-on) until the modem answered `AT` (`wk`); on a cold boot, until it settled (answered without a break for 5 s), so ~5 s more than before the 12-18 settle change |
 | `lte_register_ms` | Until registered on the network (`rg`) |
 | `lte_cell_ms` | After registering, until `AT+CSQ` showed the cell's signal; it gives up and carries on at 15 s (`cl`) |
 | `lte_pdp_ms` | Until the data connection was up (`pd`) |

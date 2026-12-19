@@ -45,7 +45,9 @@ static TinyGsmSim7080::GsmClientSim7080 gsmClient(modem, 0);
 // cycled by hand. What a hold this long does to a working modem isn't in the
 // datasheet; build with -DLTE_HARD_RESET_TEST to watch (docs/lte.md).
 #define LTE_HARD_RESET_HOLD_MS (16000)
-#define LTE_HARD_RESET_SETTLE_MS (5000) // answering this long after it, without a break, counts as back
+// A modem counts as booted once it has answered AT this long without a break,
+// after a hard reset or a power-on pulse: a first answer comes mid-boot (see settle())
+#define LTE_SETTLE_MS (5000)
 #define LTE_OFF_ON_GAP_MS (2000)     // Toff-on: the least time from power-off to power-on
 // How long to wait for the SIM's status after a power-on: the modem answers
 // "SIM busy" (or nothing) until it has read the card, ~1 s after AT+CFUN=1
@@ -175,6 +177,56 @@ static void startUart(void) {
 // Power
 // ---------------------------------------------------------------------------
 
+enum SettleResult { SETTLED, UNSETTLED, SILENT };
+
+// Wait for the modem to finish booting: answering AT without a break for
+// LTE_SETTLE_MS. A first answer isn't enough. Bench (board 002, 2026-12-17):
+// going on at the first answer after a hard reset from off, the modem was still
+// booting, got the cold-boot configuration, and stopped answering for the rest of
+// the sync (2 of 3 tries); settled first, it was registered every time. Field
+// (board 002, 12-18, power-cycle mode, configuring at the first answer after the
+// power-on pulse): 24 of 24 syncs whose modem answered one poll early (lte_wake_ms
+// 3608) failed, as a false "no SIM" or a 60 s registration timeout, and 21 of 131
+// of the rest. A boot also drops single answers (~3.5 s and ~6.7 s in, likely its
+// URCs landing on the reply): the settle starts over then.
+// SILENT: no answer for LTE_BOOT_WAIT_MS since the last one (or since the call),
+// so the modem is off. UNSETTLED: it answered on and off until
+// LTE_BOOT_WAIT_MS + LTE_SETTLE_MS ran out.
+static SettleResult settle(const char *since, bool answering) {
+  const uint32_t from = millis();
+  uint32_t answeringSince = 0;
+  uint32_t lastAnswer = from;
+  while (millis() - from < LTE_BOOT_WAIT_MS + LTE_SETTLE_MS) {
+    esp_task_wdt_reset();
+    const bool now = modem.testAT(300);
+    if (now != answering) {
+      answering = now;
+      Serial.printf("LTE:   %lu ms after %s: %s\n", (unsigned long)(millis() - from), since,
+                    now ? "answers AT" : "stopped answering");
+    }
+    if (!now) {
+      answeringSince = 0;
+      // Silent for a boot's wait: it's off. (Not just silent at the 15 s mark: a
+      // boot drops single answers, and a power-on pulse that followed would
+      // switch a modem that's up off again.)
+      if (millis() - lastAnswer >= LTE_BOOT_WAIT_MS) {
+        Serial.printf("LTE:   silent %lu ms after %s\n", (unsigned long)(millis() - from), since);
+        return SILENT;
+      }
+      continue;
+    }
+    lastAnswer = millis();
+    if (answeringSince == 0) {
+      answeringSince = millis();
+    } else if (millis() - answeringSince >= LTE_SETTLE_MS) {
+      Serial.printf("LTE:   settled %lu ms after %s\n", (unsigned long)(millis() - from), since);
+      return SETTLED;
+    }
+  }
+  Serial.printf("LTE:   not settled %lu ms after %s (answering on and off)\n", (unsigned long)(millis() - from), since);
+  return UNSETTLED;
+}
+
 // Hold PWRKEY through the reset timer, logging when the modem stops and starts
 // answering AT meanwhile, then wait for it to settle. False if it doesn't:
 // lteWake() goes on to the power-on pulse.
@@ -196,41 +248,12 @@ static bool hardReset(void) {
     esp_task_wdt_reset();
   }
   digitalWrite(LTE_PWRKEY_PIN, LOW);
-  // Settled = answering without a break for LTE_HARD_RESET_SETTLE_MS. A first
-  // answer isn't enough: on the bench (board 002, 2026-12-17), going on at the
-  // first answer, a modem reset from off was still booting, not registered, so it
-  // got the cold-boot configuration, and stopped answering for the rest of the
-  // sync (2 of 3 tries). Settled first, it was registered every time (6 of 6).
-  const uint32_t released = millis();
-  uint32_t answeringSince = 0;
-  uint32_t lastAnswer = released;
-  while (millis() - released < LTE_BOOT_WAIT_MS + LTE_HARD_RESET_SETTLE_MS) {
-    esp_task_wdt_reset();
-    const bool now = modem.testAT(300);
-    if (now != answering) {
-      answering = now;
-      Serial.printf("LTE:   %lu ms after the release: %s\n", (unsigned long)(millis() - released),
-                    now ? "answers AT" : "stopped answering");
-    }
-    if (!now) {
-      answeringSince = 0;
-      // Silent for a boot's wait: it's off. (Not just silent at the 15 s mark:
-      // a boot drops single answers, and the power-on pulse that follows would
-      // switch a modem that's up off again.)
-      if (millis() - lastAnswer >= LTE_BOOT_WAIT_MS) break;
-      continue;
-    }
-    lastAnswer = millis();
-    if (answeringSince == 0) {
-      answeringSince = millis();
-    } else if (millis() - answeringSince >= LTE_HARD_RESET_SETTLE_MS) {
-      Serial.printf("LTE:   settled %lu ms after the release (%lu ms in all)\n",
-                    (unsigned long)(millis() - released), (unsigned long)(millis() - start));
-      return true;
-    }
+  const SettleResult r = settle("the release", answering);
+  if (r == SETTLED) {
+    Serial.printf("LTE:   (%lu ms since the press)\n", (unsigned long)(millis() - start));
+    return true;
   }
-  Serial.printf("LTE:   not settled %lu ms after the release (%s), powering on\n",
-                (unsigned long)(millis() - released), answering ? "answering on and off" : "silent");
+  Serial.println("LTE:   powering on");
   delay(LTE_OFF_ON_GAP_MS);
   return false;
 }
@@ -308,12 +331,14 @@ bool lteWake(LteStats &stats) {
     Serial.println("LTE: no answer after the PSM wake-up pulse, powering on");
   }
 
+  // Configured only once it's settled (see settle()). An unsettled modem that
+  // does answer gets used anyway: another long pulse would switch it off.
   pulsePwrkey(LTE_POWER_ON_PULSE_MS);
-  if (!pollAt(LTE_BOOT_WAIT_MS)) {
+  if (settle("the power-on pulse", false) == SILENT) {
     // Maybe it was on after all and the long pulse turned it off: one more try
     delay(1000);
     pulsePwrkey(LTE_POWER_ON_PULSE_MS);
-    if (!pollAt(LTE_BOOT_WAIT_MS)) {
+    if (settle("the second power-on pulse", false) == SILENT) {
       stats.coldBoot = true;
       stats.wakeMs = millis() - start;
       Serial.println("LTE: modem not responding");
@@ -442,11 +467,18 @@ static uint32_t waitForCell(void) {
 // Whether there's a SIM the modem can use (+CPIN: READY). Without one it never
 // registers, and waiting for that took the whole registration timeout; the modem
 // knows within ~1 s of starting (bench 2026-12-08: "+CPIN: NOT INSERTED").
-// Returns 1 ready, 0 no usable SIM (absent, failed, or locked with a PIN), -1
-// couldn't tell (then registration is tried as before).
+// Any other answer is asked again until LTE_SIM_WAIT_MS runs out, not taken as
+// final: a modem still starting up answers "+CPIN: NOT READY", or "+CME ERROR:
+// SIM busy" while it reads the card, and board 002 (12-18) reported 15 false
+// "no SIM" syncs in 147 ms each, on the first answer, between good ones. So a
+// board that really has no SIM spends the 6 s here on each try.
+// Returns 1 ready, 0 no usable SIM (absent, failed, or locked with a PIN: the
+// last answer is in `why`), -1 no answer at all (then registration is tried as
+// before).
 static int checkSim(char *why, size_t whyLen) {
   const uint32_t start = millis();
   char line[40];
+  bool answered = false;
   // Errors with a reason ("SIM not inserted"), not a bare ERROR. Only the
   // power-on path sets this, and a modem that booted without us (the ESP32 reset
   // mid-session) and was found awake answered ERROR until the 6 s ran out, then
@@ -454,21 +486,21 @@ static int checkSim(char *why, size_t whyLen) {
   atOk("+CMEE=2");
   while (millis() - start < LTE_SIM_WAIT_MS) {
     // A reply, or the "+CPIN: NOT INSERTED" the modem sends by itself at start-up
-    if (atQuery("+CPIN?", "+CPIN:", line, sizeof(line))) {
-      if (strcmp(line, "READY") == 0) return 1;
-      strlcpy(why, line, whyLen); // NOT INSERTED, SIM PIN, SIM PUK, ...
-      return 0;
-    }
-    // "+CME ERROR: SIM busy" while it reads the card; the other errors are final
-    if (line[0] && strstr(line, "busy") == NULL) {
-      strlcpy(why, line, whyLen); // SIM not inserted, SIM failure, ...
-      return 0;
+    const bool reply = atQuery("+CPIN?", "+CPIN:", line, sizeof(line));
+    if (reply && strcmp(line, "READY") == 0) return 1;
+    if (line[0]) {
+      // NOT READY, NOT INSERTED, SIM PIN, ... or a +CME ERROR reason
+      strlcpy(why, line, whyLen);
+      answered = true;
     }
     esp_task_wdt_reset();
     delay(250);
   }
-  strlcpy(why, "no answer", whyLen);
-  return -1;
+  if (!answered) {
+    strlcpy(why, "no answer", whyLen);
+    return -1;
+  }
+  return 0;
 }
 
 SyncResult lteAttach(LteStats &stats) {

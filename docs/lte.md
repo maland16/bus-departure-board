@@ -31,9 +31,15 @@ and GNSS (unused). Nano SIM slot on the module.
    and why the wait after it is long: with 3 s, a modem that was slow to answer got the long pulse, and those syncs all
    failed (`lte_wake_ms` ≥ 7000 in telemetry). The long pulse wakes a modem in PSM too; if the modem is
    still registered afterwards it counts as a PSM wake, not a cold boot, so the configuration isn't rewritten
-   (re-sending the band/mode settings makes a registered modem search for the network again).
-2. `lteAttach()`: after a cold boot, write the configuration (below); check the SIM (`+CPIN: READY`, up to 6 s while
-   the modem reads the card; without a usable one the sync stops there as `SYNC_NO_SIM`, 7); wait for `+CEREG` 1/5
+   (re-sending the band/mode settings makes a registered modem search for the network again). After the long pulse
+   the firmware waits for the modem to *settle* (answer AT without a break for 5 s, `LTE_SETTLE_MS`) before it
+   sends anything else: the first answer comes mid-boot, and configuring then failed every time the modem answered
+   early (board 002, 12-18: 24 of 24 syncs with `lte_wake_ms` 3608, as a false "no SIM" or a 60 s registration
+   timeout; 21 of 131 of the rest). The settle adds ~5 s to every cold boot; a modem that settles registered
+   (the configuration is kept in NVRAM) skips the configuration. Only a modem silent for 15 s gets a second pulse.
+2. `lteAttach()`: after a cold boot, write the configuration (below); check the SIM (`+CPIN: READY`, asked again for up to 6 s
+   while the modem starts and reads the card, whatever else it answers; without a usable one by then the sync stops
+   there as `SYNC_NO_SIM`, 7); wait for `+CEREG` 1/5
    (60 s, or 180 s on the first try after a power-on until the first attach, when the modem scans every band); check PSM is on and read the grant (`+CPSMRDP`); wait for `+CSQ` to
    show the cell's signal, which lags registration by ~3 s after a wake-up (`lte_cell_ms`; it carries on after 15 s
    without one); `AT+CNACT=0,1` for the data connection unless it's still up.
@@ -156,7 +162,7 @@ Results (board 002, AT&T B12, no PSM, 2026-12-17, 12 resets):
   resets it at ~13.4 s (the timer seems to count from power-on, ~0.8 s into the press); it answers again ~2.4 s later
   or ~1.2 s after the release. Going on at the first answer failed 2 of 3 times: still booting and not registered, it
   got the cold-boot configuration, and stopped answering for the rest of the sync. Hence the settle: answering
-  without a break for 5 s (`LTE_HARD_RESET_SETTLE_MS`). With it: 3 of 3, already registered (no configuration needed).
+  without a break for 5 s (`LTE_SETTLE_MS`, since 12-18 after a power-on pulse too). With it: 3 of 3, already registered (no configuration needed).
 - A single missed AT answer turns up at the same points of every boot (~3.5 s in, ~6.7 s in): most likely the boot
   URCs landing on the reply. The settle just starts over.
 - Cost: ~25-28 s from the press to settled, on the syncs that do one.
