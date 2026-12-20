@@ -50,7 +50,7 @@ LTE fields, on wake-ups that synced (the `lte` object in the request):
 | `lte_cell_ms` | After registering, until `AT+CSQ` showed the cell's signal; it gives up and carries on at 15 s (`cl`) |
 | `lte_pdp_ms` | Until the data connection was up (`pd`) |
 | `lte_http_ms`, `lte_total_ms` | The HTTP exchange / the whole modem session (`ht`, `tt`) |
-| `lte_cold_boot` | 1 when the modem had to be powered on rather than woken from PSM (`cb`) |
+| `lte_cold_boot` | 1 when the modem was powered on (or hard reset) and wasn't registered yet, so it got the cold-boot configuration (`cb`). A modem that powered on and registered by itself from its saved settings reads 0, as does a modem off overnight that the morning's 1 s PSM wake-up pulse powers on: tell those apart from PSM wakes by `lte_wake_ms` (~3.7-4 s from PSM, ~7-12 s after a power-on pulse, settle included) and `lte_register_ms` (~7 s when it registered from scratch) |
 | `lte_psm` | 1 when the network granted power saving mode (`psm`) |
 | `lte_rssi`, `lte_ber` | From `AT+CSQ` (dBm, bit error rate index; always 99, "unknown", on LTE-M) (`rssi`, `ber`) |
 | `lte_rsrp`, `lte_rsrq`, `lte_sinr`, `lte_band` | From `AT+CPSI?` (dBm, dB, dB, LTE band) (`rsrp`, `rsrq`, `sinr`, `band`) |
