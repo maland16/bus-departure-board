@@ -43,7 +43,7 @@ static TinyGsmSim7080::GsmClientSim7080 gsmClient(modem, 0);
 // back for a modem that stops working for good: 2026-12-17 board 001 synced
 // nothing for 3.5 h, through a forced AT+CPOWD/cold boot, until its power was
 // cycled by hand. What a hold this long does to a working modem isn't in the
-// datasheet; build with -DLTE_HARD_RESET_TEST to watch (docs/lte.md).
+// datasheet; bench results are in docs/lte.md "Hard reset".
 #define LTE_HARD_RESET_HOLD_MS (16000)
 // A modem counts as booted once it has answered AT this long without a break,
 // after a hard reset or a power-on pulse: a first answer comes mid-boot (see settle())
@@ -73,6 +73,13 @@ RTC_DATA_ATTR static bool lteEverAttached = false;
 RTC_DATA_ATTR static uint8_t forcedResets = 0;
 RTC_DATA_ATTR static uint8_t hardResets = 0;
 RTC_DATA_ATTR static bool hardResetDue = false; // do one at the start of the next lteWake()
+// The modem confirmed AT+CPOWD ("NORMAL POWER DOWN": night, a failed attach,
+// power-cycle mode, a forced reset), so the next lteWake() powers it on with the
+// long pulse and waits for it to settle. Before 12-20 the PSM wake-up pulse went
+// first, powered it on (1 s is enough), and the boot was taken for a PSM wake:
+// no settle. Board 001 got away with it every morning because its modem
+// registered from its saved settings.
+RTC_DATA_ATTR static bool modemOff = false;
 // The long first-attach timeout has been used since power-on. It's for a new
 // SIM's first band scan; once it has run out, the next tries wait the normal
 // LTE_REGISTER_TIMEOUT_MS (a board without a usable SIM spent 3.5 min awake on
@@ -291,6 +298,24 @@ static bool hardReset(void) {
   return false;
 }
 
+// Whether the settings configureModem() writes are already in the modem's NVRAM,
+// judged by the ones a new or swapped module wouldn't have: LTE only, Cat-M, our
+// APN. Configuring a modem that's still searching makes it start over: the 3
+// syncs of 265 on board 002 (12-18 to 12-20) whose modem wasn't registered after
+// the settle got the configuration and took 24-28 s to register, and board 001
+// registers ~7 s after its first answer every morning, past the 5 s settle.
+// Anything unreadable counts as missing, so it gets configured as before; so
+// does the first power-on after a failed sync (afterPowerOn()), in case the
+// trouble is a setting this doesn't look at, like the bands.
+static bool savedConfigOk(void) {
+  char line[64];
+  if (!atQuery("+CNMP?", "+CNMP:", line, sizeof(line)) || atoi(line) != 38) return false;
+  if (!atQuery("+CMNB?", "+CMNB:", line, sizeof(line)) || atoi(line) != 1) return false;
+  // +CGDCONT: 1,"IP","hologram",... (context 1 comes first)
+  if (!atQuery("+CGDCONT?", "+CGDCONT:", line, sizeof(line))) return false;
+  return atoi(line) == 1 && strstr(line, "\"" LTE_APN "\"") != nullptr;
+}
+
 // The modem answered after a power-on pulse or a hard reset: echo off, and find
 // out whether it needs the cold-boot configuration
 static bool afterPowerOn(LteStats &stats, uint32_t start, bool afterReset) {
@@ -315,7 +340,16 @@ static bool afterPowerOn(LteStats &stats, uint32_t start, bool afterReset) {
     wakePathMs = stats.wakeMs;
     return true;
   }
-  Serial.printf("LTE: powered on by the %s (%lu ms)\n", how, (unsigned long)stats.wakeMs);
+  if (stats.failuresBeforeSync == 0 && savedConfigOk()) {
+    // Booted, not registered yet: lteAttach() waits for it
+    stats.coldBoot = false;
+    Serial.printf("LTE: powered on by the %s (%lu ms), saved configuration OK\n", how, (unsigned long)stats.wakeMs);
+    wakePath = afterReset ? "cold booted (hard reset), saved configuration OK"
+                          : "was cold booted (power-on pulse), saved configuration OK";
+    wakePathMs = stats.wakeMs;
+    return true;
+  }
+  Serial.printf("LTE: powered on by the %s (%lu ms), configuring it\n", how, (unsigned long)stats.wakeMs);
   wakePath = afterReset ? "cold booted (hard reset)" : "was cold booted (power-on pulse)";
   wakePathMs = stats.wakeMs;
   return true;
@@ -327,6 +361,8 @@ bool lteWake(LteStats &stats) {
   stats.coldBoot = false;
   stats.hardReset = false;
   modemAnswered = true; // until the last try below fails
+  const bool wasOff = modemOff;
+  modemOff = false; // whatever happens next, it gets pulsed
 
   if (hardResetDue) {
     hardResetDue = false;
@@ -346,7 +382,7 @@ bool lteWake(LteStats &stats) {
     return true;
   }
 
-  if (lteMode == LTE_MODE_PSM && lteEverAttached) {
+  if (lteMode == LTE_MODE_PSM && lteEverAttached && !wasOff) {
     pulsePwrkey(LTE_PSM_WAKE_PULSE_MS);
     if (pollAt(LTE_AT_POLL_MS)) {
       atOk("E0");
@@ -392,7 +428,7 @@ static bool atConfig(const char *cmd, uint32_t timeoutMs = 2000) {
 
 #define LTE_CPSMS_SET "+CPSMS=1,,,\"" LTE_T3412 "\",\"" LTE_T3324 "\""
 
-// Written after every cold boot: cheap, and it makes a swapped module behave
+// Written after a cold boot when savedConfigOk() says the settings are missing: a new or swapped module
 static void configureModem(void) {
   atConfig("+CMEE=2");                              // errors with a reason
   atConfig("+CNMP=38");                             // LTE only
@@ -768,9 +804,9 @@ void lteSleep(bool powerOff) {
     if (pdpUp) atOk("+CNACT=0,0", 5000);
     pdpUp = false;
     modem.sendAT("+CPOWD=1");
-    modem.waitResponse(LTE_POWER_OFF_WAIT_MS, GF("NORMAL POWER DOWN"));
+    modemOff = modem.waitResponse(LTE_POWER_OFF_WAIT_MS, GF("NORMAL POWER DOWN")) == 1;
     modemAnswered = false; // off now: a second lteSleep() (forced reset, then the failed sync's) has nothing to do
-    Serial.println("LTE: modem powered off");
+    Serial.println(modemOff ? "LTE: modem powered off" : "LTE: modem didn't confirm the power-off");
   } else {
     // Nothing to do: the modem drops into PSM once the network releases the
     // connection and the granted active time (2 s on Verizon, 16 s on AT&T) runs out
@@ -849,22 +885,6 @@ LteMode lteGetMode(void) {
 uint8_t lteForcedResets(void) {
   return forcedResets;
 }
-
-#ifdef LTE_HARD_RESET_TEST
-void lteHardResetTest(void) {
-  Serial.println("LTE: hard reset test on the attached modem");
-  if (tcpOpened) gsmClient.stop();
-  tcpOpened = false;
-  pdpUp = false;
-  modemAnswered = hardReset();
-  if (modemAnswered) {
-    atOk("E0");
-    char line[48];
-    atQuery("+CEREG?", "+CEREG:", line, sizeof(line));
-    Serial.printf("LTE:   after the reset: +CEREG: %s\n", line);
-  }
-}
-#endif
 
 uint8_t lteHardResets(void) {
   return hardResets;

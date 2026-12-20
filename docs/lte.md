@@ -27,7 +27,9 @@ and GNSS (unused). Nano SIM slot on the module.
 
 1. `lteWake()`: try `AT` (the modem may be awake), then a 1 s PWRKEY pulse (`LTE_PSM_WAKE_PULSE_MS`, wakes it from
    PSM; 300 ms was too short on the bench) and up to 8 s for an answer (`LTE_AT_POLL_MS`), then a 1.5 s pulse
-   (power-on). A pulse over 1.2 s on a running modem would power it *off*, which is why the shorter pulse comes first,
+   (power-on). A modem the firmware powered off itself (`AT+CPOWD` confirmed with "NORMAL POWER DOWN": night, a failed
+   attach, power-cycle mode) gets the 1.5 s pulse straight away; before 12-20 the 1 s pulse powered it on and the boot
+   was taken for a PSM wake, without the settle. A pulse over 1.2 s on a running modem would power it *off*, which is why the shorter pulse comes first,
    and why the wait after it is long: with 3 s, a modem that was slow to answer got the long pulse, and those syncs all
    failed (`lte_wake_ms` ≥ 7000 in telemetry). The long pulse wakes a modem in PSM too; if the modem is
    still registered afterwards it counts as a PSM wake, not a cold boot, so the configuration isn't rewritten
@@ -38,8 +40,11 @@ and GNSS (unused). Nano SIM slot on the module.
    timeout; 21 of 131 of the rest). The settle ends early once `+CEREG?` (asked every 0.5 s while the modem
    answers) says registered, since a registered modem has finished booting; otherwise it adds ~5 s to the cold boot.
    A modem that settles registered (the configuration is kept in NVRAM) skips the configuration (board 002, 12-18
-   to 12-20: 262 of 265 cold boots). Only a modem silent for 15 s gets a second pulse.
-2. `lteAttach()`: after a cold boot, write the configuration (below); check the SIM (`+CPIN: READY`, asked again for up to 6 s
+   to 12-20: 262 of 265 cold boots), and since 12-20 so does one that isn't registered yet but whose saved settings
+   are ours (`+CNMP: 38`, `+CMNB: 1`, context 1 with our APN): configuring a modem that's still searching makes it
+   start over (the 3 configured syncs on 002 took 24-28 s to register; 001 registers ~7 s after its first answer).
+   A new or swapped module, any of those unreadable, or the first power-on after a failed sync gets the configuration. Only a modem silent for 15 s gets a second pulse.
+2. `lteAttach()`: after a cold boot whose saved settings aren't ours, write the configuration (below); check the SIM (`+CPIN: READY`, asked again for up to 6 s
    while the modem starts and reads the card, whatever else it answers; without a usable one by then the sync stops
    there as `SYNC_NO_SIM`, 7); wait for `+CEREG` 1/5
    (60 s, or 180 s on the first try after a power-on until the first attach, when the modem scans every band); check PSM is on and read the grant (`+CPSMRDP`); wait for `+CSQ` to
@@ -57,7 +62,7 @@ A session from PSM takes ~9.5 s (measured at stop 586, 2026-11-30: wake 3.7-4 s,
 HTTP 1.5 s), 15-30 s from a cold boot; the wake-up it's part of is ~15 s. The task watchdog is 120 s and the driver
 feeds it while waiting on the network.
 
-## Modem configuration (written after every cold boot)
+## Modem configuration (written after a cold boot when the saved settings are missing)
 
 ```
 AT+CNMP=38                               LTE only
@@ -141,23 +146,11 @@ past ~1 s on a modem that's off, a power-on pulse. So the firmware polls AT thro
 then waits for it to settle (answering without a break for 5 s, or registered, at most 20 s after the release). Only a modem silent
 for 15 s after its last answer, or not settled by then, gets the power-on pulse (a pulse over 1.2 s to a modem that came back by itself would switch it off).
 
-Bench test (board 002 with its SIM, on USB serial):
-
-    arduino-cli compile --profile powerfeather_v2 src/departure-board \
-      --build-property "compiler.cpp.extra_flags=-DLTE_HARD_RESET_TEST"
-
-With `LTE_HARD_RESET_TEST` every sync starts with a hard reset, and does another after the HTTP exchange, on the
-modem while it's on and registered (the state a hung modem is in). Watch for, per sync:
-- `LTE: hard reset ...: modem answers AT / silent` (the state it was in: in PSM between syncs it's normally silent),
-  then the `... ms into the hold:` lines: when it stopped and started answering while PWRKEY was still held.
-- `N ms after the release: answers AT` / `stopped answering`, then `settled N ms after the release`, or
-  `not settled N ms after the release (silent), powering on` (the reset left it off).
-- `LTE: registered after the hard reset` (or `powered on by the hard reset`, then the cold-boot configuration) and a
-  normal sync: `lte_hard_reset=1`.
-Two starting states are easy to get: off (the first sync after the cell is connected: the modem gets power but stays
-off until a PWRKEY pulse; on a board without PSM, before every sync) and on and registered (the test's second reset).
-A modem that has really hung can't be made to order on the bench; the field will tell, through `lte_hard_reset` on
-the sync that recovers.
+Bench test (board 002 with its SIM, on USB serial, 2026-12-17): a test build (`LTE_HARD_RESET_TEST`, removed 12-20;
+it's in a8bac08) did a hard reset at the start of every sync, and another after the HTTP exchange on the modem while
+it was on and registered (the state a hung modem is in). The two starting states: off (on a board without PSM, before
+every sync) and on and registered. A modem that has really hung can't be made to order on the bench; the field will
+tell, through `lte_hard_reset` on the sync that recovers.
 
 Results (board 002, AT&T B12, no PSM, 2026-12-17, 12 resets):
 - **On and registered:** it answers AT until 12.6 s into the hold (12622-12634 ms every time), so the hold doesn't

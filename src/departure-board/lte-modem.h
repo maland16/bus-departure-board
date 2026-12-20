@@ -98,13 +98,6 @@ void lteForceReset(void);
  */
 void lteScheduleHardReset(void);
 
-#ifdef LTE_HARD_RESET_TEST
-/**
- * @brief Bench only: hard reset the modem now, while it's attached (after a sync).
- */
-void lteHardResetTest(void);
-#endif
-
 LteMode lteGetMode(void);
 uint8_t lteForcedResets(void);
 uint8_t lteHardResets(void);

@@ -329,10 +329,6 @@ bool syncWithServer(bool powerOffModem) {
   lte.forcedResets = lteForcedResets();
   bool fresh = false;
 
-#ifdef LTE_HARD_RESET_TEST
-  // Bench only: every sync starts with a hard reset (docs/lte.md "Hard reset")
-  lteScheduleHardReset();
-#endif
   esp_task_wdt_reset();
   const bool woke = lteWake(lte);
   lte.hardResets = lteHardResets();
@@ -400,11 +396,6 @@ bool syncWithServer(bool powerOffModem) {
     }
   }
 
-#ifdef LTE_HARD_RESET_TEST
-  // ...and one more on the modem while it's on and registered, the state a hung
-  // modem is in (on a board without PSM the one above always finds it off)
-  lteHardResetTest();
-#endif
   lteSleep(powerOffModem);
   lte.totalMs = millis() - sessionStart;
   return fresh;
