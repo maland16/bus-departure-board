@@ -51,7 +51,7 @@ and GNSS (unused). Nano SIM slot on the module.
    `now` (the time of the request). TCP is TinyGSM's SIM7080 client; the HTTP request is written by hand, headers and
    body in one `AT+CASEND` where it fits (1 KB chunks).
 5. `lteSleep()`: in PSM mode nothing is sent; the modem drops into PSM by itself after the network releases the
-   connection (T3324 = 2 s). At night, or in power-cycle mode, `AT+CPOWD=1`.
+   connection and the granted active time runs out (T3324: 2 s on Verizon, AT&T's minimum 16 s). At night, or in power-cycle mode, `AT+CPOWD=1`.
 
 A session from PSM takes ~9.5 s (measured at stop 586, 2026-11-30: wake 3.7-4 s, register 0-1 s, cell ~3 s, PDP 0.5 s,
 HTTP 1.5 s), 15-30 s from a cold boot; the wake-up it's part of is ~15 s. The task watchdog is 120 s and the driver
@@ -68,14 +68,17 @@ AT+CNCFG=0,1,"hologram"                  the app-layer PDP context uses index 0
 AT+CEREG=4                               +CEREG? includes the TAC and cell id (its PSM timer fields echo the
                                          modem's own values; the grant is read from +CPSMRDP)
 AT+CEDRXS=0                              no eDRX (this modem firmware answers ERROR; harmless)
-AT+CPSMS=1,,,"00100001","00000001"       PSM: periodic TAU 1 h, active time 2 s
+AT+CPSMS=1,,,"00100100","00000001"       PSM: periodic TAU 4 h (AT&T's minimum for roamers), active time 2 s;
+                                         rewritten on any attach where +CPSMRDP shows other requested timers
 AT+CSCLK=0                               no UART sleep (there's no DTR to wake it)
 ```
 
 ## Power modes
 
 - **PSM** (the default when the network grants it, as read from `AT+CPSMRDP`; `lte_psm=1` in telemetry): the modem stays registered and sleeps at
-  a few µA between syncs; waking it and sending takes a couple of seconds. The periodic TAU timer (1 h) wakes it for
+  a few µA between syncs; waking it and sending takes a couple of seconds. Granted means the network gave an active
+  time; without an extended T3412 the plain one is the TAU (AT&T, 12-20: `+CPSMRDP: 1,2,3600,16,0,3600`, read as
+  not granted before then). The periodic TAU timer (4 h asked) wakes it for
   a tracking-area update even when the board doesn't sync, which is why it's powered off for the night.
 - **Power cycle** (`lte_mode=1`, chosen automatically when PSM isn't granted, or after repeated failures): the modem
   is powered off after every sync and cold booted at the next one. Costs more time and power per sync but needs

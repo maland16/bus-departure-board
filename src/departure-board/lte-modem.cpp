@@ -54,9 +54,17 @@ static TinyGsmSim7080::GsmClientSim7080 gsmClient(modem, 0);
 #define LTE_SIM_WAIT_MS (6000)
 
 // 3GPP timer encodings for AT+CPSMS (bits 8-6 unit, 5-1 value):
-// T3412 (periodic TAU) "00100001" = 1 x 1 h; T3324 (active time) "00000001" = 1 x 2 s
-#define LTE_T3412 "00100001"
+// T3412 (periodic TAU) "00100100" = 4 x 1 h; T3324 (active time) "00000001" = 1 x 2 s.
+// The same request in seconds, as +CPSMRDP reports it, to tell a modem still
+// holding an older request (its NVRAM keeps it across power cycles).
+// 4 h: AT&T (310410) grants an extended T3412 to roamers (Hologram) only from 4 h
+// up, and an active time only from 16 s (GSMA "LTE-M Roaming settings", April
+// 2022). Asked 1 h / 2 s, it gave board 002 an active time of 16 s and no
+// extended T3412 (+CPSMRDP: 1,2,3600,16,0,3600). Verizon granted 1 h / 2 s as asked.
+#define LTE_T3412 "00100100"
 #define LTE_T3324 "00000001"
+#define LTE_T3412_S (4L * 3600)
+#define LTE_T3324_S (2L)
 
 // Survive deep sleep: how the modem was left, and whether its NVRAM config has
 // been written since the last cold boot
@@ -399,14 +407,36 @@ static void configureModem(void) {
   atConfig("+CFUN=1", 10000);
 }
 
-// Whether the modem itself has PSM switched on (+CPSMS: 1,...), turning it on
-// when it isn't: a request that failed at cold boot would otherwise stay off for
-// good (found on the bench: +CPSMS: 0 with the factory timers). A change takes
-// effect at the modem's next tracking area update.
+// The request as +CPSMRDP reports it, in seconds: <mode>,<req active>,<req TAU>,...
+// False if it couldn't be read.
+static bool readPsmRequest(long *activeS, long *tauS) {
+  char line[64];
+  if (!atQuery("+CPSMRDP", "+CPSMRDP:", line, sizeof(line))) return false;
+  char *f[8];
+  if (splitFields(line, f, 8) < 3) return false;
+  *activeS = atol(f[1]);
+  *tauS = atol(f[2]);
+  return true;
+}
+
+// Whether the modem itself has PSM switched on (+CPSMS: 1,...) with our timers,
+// asking for it when it isn't: a request that failed at cold boot would otherwise
+// stay off for good (found on the bench: +CPSMS: 0 with the factory timers), and
+// a modem that registers by itself after a power-on never gets the cold-boot
+// configuration, so it keeps whatever timers an older build asked for. A change
+// takes effect at the modem's next attach or tracking area update.
 static bool ensurePsmRequested(void) {
   char line[48];
   if (!atQuery("+CPSMS?", "+CPSMS:", line, sizeof(line))) return false;
-  if (line[0] == '1') return true;
+  if (line[0] == '1') {
+    long activeS, tauS;
+    // Unreadable: leave it, it's on
+    if (!readPsmRequest(&activeS, &tauS) || (activeS == LTE_T3324_S && tauS == LTE_T3412_S)) return true;
+    Serial.printf("LTE: the modem asks for PSM active %ld s, TAU %ld s; asking for %ld s, %ld s\n",
+                  activeS, tauS, LTE_T3324_S, LTE_T3412_S);
+    atConfig(LTE_CPSMS_SET);
+    return true; // still on, with whichever timers it holds now
+  }
   Serial.printf("LTE: PSM was off in the modem (+CPSMS: %s), requesting it\n", line);
   atConfig("+CMEE=2");
   if (!atConfig(LTE_CPSMS_SET)) return false;
@@ -451,12 +481,21 @@ static void ltePsmReport(void) {
 }
 #endif
 
-// The PSM the network granted, from +CPSMRDP: <mode>,<req active>,<req TAU>,<nw active>,<nw TAU>,...
-// (seconds). Bench readings: "1,2,3600,2,3600,11160" granted; "0,20,14400,0,0,3240" with PSM off.
+// The PSM the network granted, from +CPSMRDP: <mode>,<req active>,<req TAU>,<nw active>,
+// <nw extended T3412>,<nw T3412> (seconds). Readings: "1,2,3600,2,3600,11160" (Verizon,
+// granted as asked); "1,2,3600,16,0,3600" (AT&T: its own minimum active time, no
+// extended T3412); "0,20,14400,0,0,3240" with PSM off in the modem. The last field
+// isn't documented; it reads like the plain T3412 (11160 s = 186 min, the
+// longest it goes).
+// PSM is granted with the active time (T3324). The extended T3412 is optional:
+// without it the plain T3412 is the periodic TAU (3GPP TS 24.301). Until 12-20
+// the firmware also required the extended one, so board 002 on AT&T ran in
+// power-cycle mode with PSM granted.
 // +CEREG's timer fields can't be used for this: they echo the modem's own values
 // even with PSM off, and are missing altogether right after a PSM wake-up.
 // Returns 1 granted, 0 not, -1 couldn't tell.
 static long nwActiveS = -1, nwTauS = -1;
+static bool nwTauExtended = false;
 static int readPsmGrant(void) {
   char line[64];
   if (!atQuery("+CPSMRDP", "+CPSMRDP:", line, sizeof(line))) return -1;
@@ -465,7 +504,9 @@ static int readPsmGrant(void) {
   if (n < 5) return -1;
   nwActiveS = atol(f[3]);
   nwTauS = atol(f[4]);
-  return (atoi(f[0]) == 1 && nwTauS > 0) ? 1 : 0;
+  nwTauExtended = nwTauS > 0;
+  if (!nwTauExtended && n >= 6) nwTauS = atol(f[5]);
+  return (atoi(f[0]) == 1 && nwActiveS > 0) ? 1 : 0;
 }
 
 // Coming out of PSM (or just registered after a cold boot) the modem says it's
@@ -561,9 +602,9 @@ SyncResult lteAttach(LteStats &stats) {
   // Couldn't read the grant: keep the mode we're in rather than flip on a hiccup
   const bool psm = grant < 0 ? (lteMode == LTE_MODE_PSM) : (grant == 1);
   stats.psm = psm;
-  Serial.printf("LTE: registered (%s) in %lu ms, PSM %s%s (network: active %ld s, TAU %ld s)\n",
+  Serial.printf("LTE: registered (%s) in %lu ms, PSM %s%s (network: active %ld s, TAU %ld s%s)\n",
                 stat == 5 ? "roaming" : "home", (unsigned long)stats.registerMs, psm ? "granted" : "not granted",
-                psmOn ? "" : " (off in the modem)", nwActiveS, nwTauS);
+                psmOn ? "" : " (off in the modem)", nwActiveS, nwTauS, nwTauExtended ? "" : ", plain T3412");
 #ifdef LTE_PSM_DEBUG
   ltePsmReport();
 #endif
@@ -724,8 +765,8 @@ void lteSleep(bool powerOff) {
     modemAnswered = false; // off now: a second lteSleep() (forced reset, then the failed sync's) has nothing to do
     Serial.println("LTE: modem powered off");
   } else {
-    // Nothing to do: with T3324 at 2 s the modem drops into PSM once the
-    // network releases the connection
+    // Nothing to do: the modem drops into PSM once the network releases the
+    // connection and the granted active time (2 s on Verizon, 16 s on AT&T) runs out
     Serial.println("LTE: leaving the modem attached (PSM)");
     psmWatchArmed = true;
   }
