@@ -189,7 +189,7 @@ def _board_rows(a, st: dict, now: float) -> str:
         power = "–"
         if last:
             power = (f'{last.get("battery_mv", 0) / 1000:.2f} V batt, {last.get("solar_mv", 0) / 1000:.2f} V solar'
-                     f'<br><span class="muted">{last.get("chip_temp_dc", 0) / 10:.1f} °C, '
+                     f'<br><span class="muted">{last.get("chip_temp_dc", 0) / 10 * 9 / 5 + 32:.0f} °F, '
                      f'{DISPLAY_RESULTS.get(last.get("display_result"), "?")}, '
                      f'{last.get("awake_ms", "?")} ms awake</span>')
         fw = _e(b["fw"] or "?")
