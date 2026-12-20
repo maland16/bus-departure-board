@@ -35,8 +35,10 @@ and GNSS (unused). Nano SIM slot on the module.
    the firmware waits for the modem to *settle* (answer AT without a break for 5 s, `LTE_SETTLE_MS`) before it
    sends anything else: the first answer comes mid-boot, and configuring then failed every time the modem answered
    early (board 002, 12-18: 24 of 24 syncs with `lte_wake_ms` 3608, as a false "no SIM" or a 60 s registration
-   timeout; 21 of 131 of the rest). The settle adds ~5 s to every cold boot; a modem that settles registered
-   (the configuration is kept in NVRAM) skips the configuration. Only a modem silent for 15 s gets a second pulse.
+   timeout; 21 of 131 of the rest). The settle ends early once `+CEREG?` (asked every 0.5 s while the modem
+   answers) says registered, since a registered modem has finished booting; otherwise it adds ~5 s to the cold boot.
+   A modem that settles registered (the configuration is kept in NVRAM) skips the configuration (board 002, 12-18
+   to 12-20: 262 of 265 cold boots). Only a modem silent for 15 s gets a second pulse.
 2. `lteAttach()`: after a cold boot, write the configuration (below); check the SIM (`+CPIN: READY`, asked again for up to 6 s
    while the modem starts and reads the card, whatever else it answers; without a usable one by then the sync stops
    there as `SYNC_NO_SIM`, 7); wait for `+CEREG` 1/5
@@ -133,7 +135,7 @@ through a forced power-off and cold boot, until its power was cycled by hand.
 
 The datasheet doesn't say what the modem does while PWRKEY is held that long: past 1.2 s it's a power-off pulse, and
 past ~1 s on a modem that's off, a power-on pulse. So the firmware polls AT throughout the hold and logs every change,
-then waits for it to settle (answering without a break for 5 s, at most 20 s after the release). Only a modem silent
+then waits for it to settle (answering without a break for 5 s, or registered, at most 20 s after the release). Only a modem silent
 for 15 s after its last answer, or not settled by then, gets the power-on pulse (a pulse over 1.2 s to a modem that came back by itself would switch it off).
 
 Bench test (board 002 with its SIM, on USB serial):

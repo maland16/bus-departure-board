@@ -177,6 +177,19 @@ static void startUart(void) {
 // Power
 // ---------------------------------------------------------------------------
 
+// Whether +CEREG? says registered (home or roaming). No answer counts as not.
+static bool registeredNow(uint32_t timeoutMs = 2000) {
+  char line[48];
+  if (!atQuery("+CEREG?", "+CEREG:", line, sizeof(line), timeoutMs)) return false;
+  char *f[4];
+  const int n = splitFields(line, f, 4);
+  const int stat = n >= 2 ? atoi(f[1]) : -1;
+  return stat == 1 || stat == 5;
+}
+
+// How often settle() asks a modem that answers whether it has registered
+#define LTE_SETTLE_CEREG_EVERY_MS (500)
+
 enum SettleResult { SETTLED, UNSETTLED, SILENT };
 
 // Wait for the modem to finish booting: answering AT without a break for
@@ -189,6 +202,10 @@ enum SettleResult { SETTLED, UNSETTLED, SILENT };
 // 3608) failed, as a false "no SIM" or a 60 s registration timeout, and 21 of 131
 // of the rest. A boot also drops single answers (~3.5 s and ~6.7 s in, likely its
 // URCs landing on the reply): the settle starts over then.
+// A modem that says it's registered has finished booting, so the settle ends
+// there without waiting out LTE_SETTLE_MS. Board 002 (12-18 to 12-20, power-cycle
+// mode) was registered at the end of 262 of 265 settles, where the full 5 s was
+// a quarter of its ~20 s modem session.
 // SILENT: no answer for LTE_BOOT_WAIT_MS since the last one (or since the call),
 // so the modem is off. UNSETTLED: it answered on and off until
 // LTE_BOOT_WAIT_MS + LTE_SETTLE_MS ran out.
@@ -196,6 +213,7 @@ static SettleResult settle(const char *since, bool answering) {
   const uint32_t from = millis();
   uint32_t answeringSince = 0;
   uint32_t lastAnswer = from;
+  uint32_t lastCereg = 0;
   while (millis() - from < LTE_BOOT_WAIT_MS + LTE_SETTLE_MS) {
     esp_task_wdt_reset();
     const bool now = modem.testAT(300);
@@ -216,9 +234,16 @@ static SettleResult settle(const char *since, bool answering) {
       continue;
     }
     lastAnswer = millis();
-    if (answeringSince == 0) {
-      answeringSince = millis();
-    } else if (millis() - answeringSince >= LTE_SETTLE_MS) {
+    if (answeringSince == 0) answeringSince = millis();
+    if (lastCereg == 0 || millis() - lastCereg >= LTE_SETTLE_CEREG_EVERY_MS) {
+      lastCereg = millis();
+      if (registeredNow(500)) {
+        Serial.printf("LTE:   registered %lu ms after %s (answering for %lu ms)\n",
+                      (unsigned long)(millis() - from), since, (unsigned long)(millis() - answeringSince));
+        return SETTLED;
+      }
+    }
+    if (millis() - answeringSince >= LTE_SETTLE_MS) {
       Serial.printf("LTE:   settled %lu ms after %s\n", (unsigned long)(millis() - from), since);
       return SETTLED;
     }
@@ -271,21 +296,16 @@ static bool afterPowerOn(LteStats &stats, uint32_t start, bool afterReset) {
   // the band/mode settings makes a registered modem search for the network again.
   // (Asked regardless of lteMode/lteEverAttached, which a reset of the ESP32 alone
   // loses; a modem that really just booted isn't registered yet.)
-  char line[48];
-  if (atQuery("+CEREG?", "+CEREG:", line, sizeof(line))) {
-    char *f[4];
-    const int n = splitFields(line, f, 4);
-    const int stat = n >= 2 ? atoi(f[1]) : -1;
-    if (stat == 1 || stat == 5) {
-      // After a pulse: it was in PSM and the long pulse woke it. After a hard
-      // reset: it booted and registered while settling (bench: always)
-      stats.coldBoot = false;
-      Serial.printf("LTE: registered after the %s (%lu ms)\n", how, (unsigned long)stats.wakeMs);
-      wakePath = afterReset ? "hard reset, registered by itself"
-                                 : "woke from PSM on the long power-on pulse (still registered)";
-      wakePathMs = stats.wakeMs;
-      return true;
-    }
+  if (registeredNow()) {
+    // After a pulse: it was in PSM and the long pulse woke it, or (power-cycle
+    // mode) it booted and registered while settling. After a hard reset: it
+    // booted and registered while settling (bench: always)
+    stats.coldBoot = false;
+    Serial.printf("LTE: registered after the %s (%lu ms)\n", how, (unsigned long)stats.wakeMs);
+    wakePath = afterReset ? "hard reset, registered by itself"
+                          : "registered after the long power-on pulse (PSM wake, or booted and registered while settling)";
+    wakePathMs = stats.wakeMs;
+    return true;
   }
   Serial.printf("LTE: powered on by the %s (%lu ms)\n", how, (unsigned long)stats.wakeMs);
   wakePath = afterReset ? "cold booted (hard reset)" : "was cold booted (power-on pulse)";
