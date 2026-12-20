@@ -69,7 +69,7 @@ AT+CEREG=4                               +CEREG? includes the TAC and cell id (i
                                          modem's own values; the grant is read from +CPSMRDP)
 AT+CEDRXS=0                              no eDRX (this modem firmware answers ERROR; harmless)
 AT+CPSMS=1,,,"00100100","00000001"       PSM: periodic TAU 4 h (AT&T's minimum for roamers), active time 2 s;
-                                         rewritten on any attach where +CPSMRDP shows other requested timers
+                                         rewritten on any attach where +CPSMS? holds other timers
 AT+CSCLK=0                               no UART sleep (there's no DTR to wake it)
 ```
 

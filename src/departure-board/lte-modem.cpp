@@ -55,8 +55,8 @@ static TinyGsmSim7080::GsmClientSim7080 gsmClient(modem, 0);
 
 // 3GPP timer encodings for AT+CPSMS (bits 8-6 unit, 5-1 value):
 // T3412 (periodic TAU) "00100100" = 4 x 1 h; T3324 (active time) "00000001" = 1 x 2 s.
-// The same request in seconds, as +CPSMRDP reports it, to tell a modem still
-// holding an older request (its NVRAM keeps it across power cycles).
+// The same request in seconds, to tell a modem still holding an older request
+// (its NVRAM keeps it across power cycles).
 // 4 h: AT&T (310410) grants an extended T3412 to roamers (Hologram) only from 4 h
 // up, and an active time only from 16 s (GSMA "LTE-M Roaming settings", April
 // 2022). Asked 1 h / 2 s, it gave board 002 an active time of 16 s and no
@@ -407,16 +407,20 @@ static void configureModem(void) {
   atConfig("+CFUN=1", 10000);
 }
 
-// The request as +CPSMRDP reports it, in seconds: <mode>,<req active>,<req TAU>,...
-// False if it couldn't be read.
-static bool readPsmRequest(long *activeS, long *tauS) {
-  char line[64];
-  if (!atQuery("+CPSMRDP", "+CPSMRDP:", line, sizeof(line))) return false;
-  char *f[8];
-  if (splitFields(line, f, 8) < 3) return false;
-  *activeS = atol(f[1]);
-  *tauS = atol(f[2]);
-  return true;
+// A 3GPP GPRS timer as +CPSMS? gives it ("00000110") in seconds; -1 if
+// deactivated or unreadable. Compared as seconds, not as the string we sent: the
+// modem stores its own encoding (asked "00100001" = 1 x 1 h, +CPSMS? gave back
+// "00000110" = 6 x 10 min).
+// T3412 extended units (bits 8-6): 10 min, 1 h, 10 h, 2 s, 30 s, 1 min, 320 h.
+// T3324 units: 2 s, 1 min, 6 min; other units read as 1 min (TS 24.008 10.5.7.4).
+static long decodeGprsTimer(const char *bits, bool activeTime) {
+  if (strlen(bits) != 8 || strspn(bits, "01") != 8) return -1;
+  const int unit = (bits[0] - '0') * 4 + (bits[1] - '0') * 2 + (bits[2] - '0');
+  const long value = strtol(bits + 3, nullptr, 2);
+  if (unit == 7) return -1; // deactivated
+  static const long tauUnitS[7] = {600, 3600, 36000, 2, 30, 60, 1152000};
+  static const long activeUnitS[7] = {2, 60, 360, 60, 60, 60, 60};
+  return value * (activeTime ? activeUnitS[unit] : tauUnitS[unit]);
 }
 
 // Whether the modem itself has PSM switched on (+CPSMS: 1,...) with our timers,
@@ -429,11 +433,14 @@ static bool ensurePsmRequested(void) {
   char line[48];
   if (!atQuery("+CPSMS?", "+CPSMS:", line, sizeof(line))) return false;
   if (line[0] == '1') {
-    long activeS, tauS;
-    // Unreadable: leave it, it's on
-    if (!readPsmRequest(&activeS, &tauS) || (activeS == LTE_T3324_S && tauS == LTE_T3412_S)) return true;
-    Serial.printf("LTE: the modem asks for PSM active %ld s, TAU %ld s; asking for %ld s, %ld s\n",
-                  activeS, tauS, LTE_T3324_S, LTE_T3412_S);
+    // +CPSMS: <mode>,<RAU>,<GPRS ready>,<TAU>,<active time>
+    char *f[5];
+    if (splitFields(line, f, 5) < 5) return true; // unreadable timers: leave it, it's on
+    const long tauS = decodeGprsTimer(f[3], false);
+    const long activeS = decodeGprsTimer(f[4], true);
+    if (tauS == LTE_T3412_S && activeS == LTE_T3324_S) return true;
+    Serial.printf("LTE: the modem asks for PSM TAU %ld s, active %ld s; asking for %ld s, %ld s\n",
+                  tauS, activeS, LTE_T3412_S, LTE_T3324_S);
     atConfig(LTE_CPSMS_SET);
     return true; // still on, with whichever timers it holds now
   }
