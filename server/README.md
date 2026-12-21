@@ -142,7 +142,7 @@ set `bus_scan = false` for the board. The board picks this up at its next sync.
 Boards download new firmware over a local WiFi network (a phone hotspot) when their sync asks them to; the whole
 flow is in [docs/ota.md](../docs/ota.md). From this repo:
 
-1. `tools/release-firmware.sh busboard@<vps>` builds from a clean tree (`--dev` for a bench build) and uploads the
+1. `tools/release-firmware.sh <serial> busboard@<vps>` builds that board's image from a clean tree (`--dev` for a bench build) and uploads the
    image and its `.json` (sha256, size, `hw`) to `data/firmware/<device>/` on the host.
 2. Set `fw` to the version it printed and `ota_until` (a date-time with its UTC offset) under that board's
    `[boards.devices."<device>"]`, then deploy.
@@ -214,7 +214,8 @@ Then from this repo:
    (`openssl rand -hex 24`). `deploy.sh` uploads `$BUSBOARD_CONFIG` (default `server/config.toml`) as the host's `config.toml`.
 2. `BUSBOARD_CONFIG=server/config.vps.toml server/deploy/deploy.sh busboard@<vps>`, then `curl http://<vps>:8080/health`.
 3. Add a DNS A record (e.g. `busboard.<your domain>`) and put the name, port 8080 and token in the board's
-   `credentials.h` (`BOARD_SERVER_HOST`, `BOARD_SERVER_PORT`, `BOARD_TOKEN`).
+   `credentials.h` (`BOARD_SERVER_HOST`, `BOARD_SERVER_PORT`) and the token in its `board-id-<serial>.h`
+   (`BOARD_TOKEN`, from `src/board-id-example.h`).
 
 The service runs on 8080 as an unprivileged user. To serve on :80 instead, add
 `net.ipv4.ip_unprivileged_port_start=80` under `/etc/sysctl.d/`, change `--port` in `deploy/busboard.service`, and open

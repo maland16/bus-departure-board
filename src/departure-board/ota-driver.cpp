@@ -9,6 +9,7 @@
 #include <mbedtls/sha256.h>
 
 #include "battery-driver.h"
+#include "board-id.h"
 #include "board-sync.h"
 #include "credentials.h"
 #include "fw-version.h"

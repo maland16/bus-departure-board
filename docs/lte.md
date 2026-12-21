@@ -118,9 +118,8 @@ pay-as-you-go rate makes that a dollar or two a month.
 
 - First attach on a new SIM can take minutes (band scan). Watch the serial log; `LTE: registered (...)` is the
   milestone. Build with `LTE_AT_DEBUG` defined (in `lte-modem.h`) to see every AT exchange.
-- Build flags go on the command line, no source edit needed:
-  `arduino-cli compile src/departure-board --build-property "compiler.cpp.extra_flags=-DLTE_PSM_DEBUG"` (or
-  `-DLTE_AT_DEBUG`, or both separated by a space).
+- Build flags go on the command line, no source edit needed: `tools/flash-firmware.sh --define LTE_PSM_DEBUG 002`
+  (or `--define LTE_AT_DEBUG`, or both).
 - `LTE_PSM_DEBUG` answers "is it really in PSM?": after attaching it logs `+CPSMS?`, `+CPSMRDP` (requested vs
   network-granted timers), `+CEDRXRDP` and `+CSCLK?`; after a sync it stays awake for up to 90 s before deep sleep
   printing the modem's URCs until `ENTER PSM`, then checks the modem has stopped answering AT. It lengthens that

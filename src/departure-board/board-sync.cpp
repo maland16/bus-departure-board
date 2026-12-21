@@ -4,6 +4,7 @@
 #include <WiFi.h>
 #include <esp_task_wdt.h>
 
+#include "board-id.h"
 #include "bus-wifi.h"
 #include "credentials.h"
 #include "deep-sleep-driver.h"

@@ -1,17 +1,13 @@
 #ifndef _CREDENTIALS_H_
 #define _CREDENTIALS_H_
 
-// The stop the board shows is set on the server ([boards.devices."<device>"]
-// stop in its config.toml), not here.
-#define SERIAL_NUMBER "001"
-inline constexpr char BOARD_DEVICE[] = "departure-board-" SERIAL_NUMBER;
+// What every board shares. Copy to src/departure-board/credentials.h (not in
+// git). What differs per board (serial, token, hardware) is in
+// board-id-<serial>.h instead (src/board-id-example.h).
 
 // The board server (server/ in this repo), reached over LTE with plain HTTP.
-// The token must match [boards.devices."departure-board-001"] in its config.toml.
 #define BOARD_SERVER_HOST "board.example.com"
 #define BOARD_SERVER_PORT (80)
-#define BOARD_SERVER_PATH "/v1/boards/" "departure-board-" SERIAL_NUMBER "/sync"
-#define BOARD_TOKEN "your_board_token_here"
 
 // Cellular APN for the SIM (Hologram: "hologram")
 #define LTE_APN "hologram"

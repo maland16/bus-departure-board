@@ -17,3 +17,6 @@ server/config.*.toml
 
 # Schematic drawing tool (tools/schematics)
 tools/schematics/.venv/
+
+# One per board: its token and hardware (src/board-id-example.h)
+src/departure-board/board-id-*.h

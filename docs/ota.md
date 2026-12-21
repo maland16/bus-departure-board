@@ -6,8 +6,8 @@ The boards sync over LTE, which is too slow and metered for a ~1 MB firmware ima
 LTE and *downloaded* over a local WiFi network, in practice a phone hotspot brought to the stop. WiFi's only other use
 is the scan for buses' WiFi (a scan, never a connection) on each daytime wake-up, which ends before the OTA check starts.
 
-1. **Release.** `tools/release-firmware.sh busboard@<vps>` builds the firmware from a clean tree and uploads the
-   image and its checksum to the server (`data/firmware/<device>/`).
+1. **Release.** `tools/release-firmware.sh <serial> busboard@<vps>` builds the firmware for that board from a clean
+   tree and uploads the image and its checksum to the server (`data/firmware/<device>/`).
 2. **Ask for it.** In the server's config, set the board's wanted version and an end to the update window, then deploy:
 
    ```toml
@@ -167,13 +167,13 @@ The server sends it only when the board's `fw` is set in config and differs from
 and its `.json` exist, the image's `hw` matches the board's, and `now < ota_until`.
 
 `GET /v1/boards/<device>/firmware/<ver>.bin` (header `X-Board-Token`) serves the image. It's token-checked because the
-image contains that board's `credentials.h` (token, WiFi passwords). Each request is logged as an `ota_download`
+image contains that board's token (`board-id-<serial>.h`) and `credentials.h` (WiFi passwords). Each request is logged as an `ota_download`
 event.
 
 ### Server side
 
 - **Firmware store:** `data/firmware/<device>/<ver>.bin` plus `<ver>.json` (`{ver, hw, sha256, size, built_at, profile}`).
-  It's per device because `credentials.h` is compiled into each image. `deploy.sh` never touches `data/`.
+  It's per device because the board's token is compiled into each image. `deploy.sh` never touches `data/`.
 - **Config:** `fw` and `ota_until` (a TOML date-time with an offset) per board. Without `ota_until`, nothing is offered.
 - **Events:** `board_ota` when the board's reported OTA state changes, `ota_download`, and `ota_applied` when its `fw`
   becomes the wanted one.
@@ -186,15 +186,17 @@ event.
 ### Releasing
 
 ```sh
-tools/release-firmware.sh busboard@<vps>                  # clean tree only; prints the fw/ota_until lines to add
-tools/release-firmware.sh --dev busboard@<vps>            # bench: uncommitted changes, version <hash>-dirty-<MMDDHHMMSS>
-tools/release-firmware.sh --profile powerfeather_v2 ...   # another sketch.yaml profile (hardware)
+tools/release-firmware.sh 002 busboard@<vps>              # clean tree only; prints the fw/ota_until lines to add
+tools/release-firmware.sh --dev 002 busboard@<vps>        # bench: uncommitted changes, version <hash>-dirty-<MMDDHHMMSS>
 tools/release-firmware.sh --define OTA_TEST_FAIL_CONFIRM --dev ...   # test builds (see below)
 tools/release-firmware.sh --no-upload ...                 # build and write the files locally only
 ```
 
-The device name comes from `SERIAL_NUMBER` in `credentials.h`, and `hw` from the profile's `build.board`. The `.json`
-is uploaded last, so the server never offers a half-copied image.
+The board is its serial: `src/departure-board/board-id-<serial>.h` holds its token and names its sketch.yaml profile
+(`BOARD_PROFILE`), so it's always built for its own hardware. `hw` comes from the profile's `build.board`. The `.json`
+is uploaded last, so the server never offers a half-copied image. The local copies are
+`src/departure-board/build/release/<serial>-<ver>.bin` and `.json` (every board's are in that one directory); on the
+server they're `<ver>.bin` and `<ver>.json` in the board's own directory.
 
 ### Security (plain HTTP for now)
 

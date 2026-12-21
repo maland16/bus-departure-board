@@ -1,8 +1,9 @@
 default_fqbn: esp32:esp32:adafruit_feather_esp32s3_nopsram
 default_profile: feather_esp32s3
 
-# Pinned build environment, build with:
-#   arduino-cli compile src/departure-board
+# Pinned build environments, one per hardware. Build and flash with:
+#   tools/flash-firmware.sh <serial>              (--no-upload to only compile)
+# The board's BOARD_PROFILE (board-id-<serial>.h) picks the profile.
 profiles:
   feather_esp32s3:
     notes: Adafruit ESP32-S3 Feather, 8MB flash, no PSRAM
@@ -18,8 +19,6 @@ profiles:
       - ArduinoJson (7.4.2)
       - TinyGSM (0.12.0)
       - StreamDebugger (1.0.1)
-  # Build with:
-  #   arduino-cli compile --profile powerfeather_v2 src/departure-board
   powerfeather_v2:
     notes: ESP32-S3 PowerFeather V2, 8MB flash (PSRAM left off, like the Feather)
     # Revision=V2: the plain FQBN builds for V1. USBMode=default: TinyUSB, as on
