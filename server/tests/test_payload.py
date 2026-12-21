@@ -82,6 +82,7 @@ def test_cycle_computes_logs_and_shows_on_the_dashboard(tmp_path, monkeypatch, i
     page = client.get("/")
     assert page.status_code == 200 and "1117" in page.text and "Congress St + Center St" in page.text
     assert "publish" not in client.get("/health").json()
+    assert client.get("/health").json()["version"] == app.VERSION and app.VERSION in page.text
 
 
 def test_dashboard_before_anything_loaded(tmp_path, monkeypatch):

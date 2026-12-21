@@ -191,6 +191,9 @@ BUSBOARD_CONFIG=server/config.vps.toml server/deploy/deploy.sh busboard@<vps>
 The host is required (or `BUSBOARD_HOST=user@host`); `BUSBOARD_CONFIG` picks the local config file to upload as the
 host's `config.toml` (default `server/config.toml`).
 
+The server's version comes from the newest `server-vX.Y.Z` tag; the dashboard and `/health` show it
+([docs/versioning.md](../docs/versioning.md)).
+
 This copies `server/` to `~/busboard`, installs `uv` if needed, enables lingering, and runs it as a systemd **user**
 service on port 8080.
 

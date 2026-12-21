@@ -17,6 +17,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .boards import DISPLAY_RESULTS, OTA_ERRORS, OTA_STATES, SYNC_RESULTS, public_modem
+from .version import VERSION
 
 STATS_TTL_S = 60
 EVENTS_SHOWN = 25
@@ -339,7 +340,7 @@ def render(a) -> str:
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="refresh" content="30"><title>Busboard status</title>{STYLE}</head><body>
-<header><h1>Busboard server</h1><span class="muted">{generated} · up {_dur(now - a.started_at)} · {_rss()} RSS</span></header>
+<header><h1>Busboard server</h1><span class="muted">{_e(VERSION)} · {generated} · up {_dur(now - a.started_at)} · {_rss()} RSS</span></header>
 {banner}
 <section><h2>Boards</h2>{_board_rows(a, st, now)}</section>
 <div class="grid">

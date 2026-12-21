@@ -40,6 +40,7 @@ from .positions import near, parse_fixes
 from .realtime import RealtimeFeed, RealtimeSnapshot
 from .static_gtfs import StaticFeed, StaticIndex
 from .store import Store
+from .version import VERSION
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("busboard")
@@ -335,7 +336,8 @@ def _housekeeping():
 
 @contextlib.asynccontextmanager
 async def lifespan(_app: FastAPI):
-    events.write("startup", stops=cfg.stops)
+    log.info("busboard %s", VERSION)
+    events.write("startup", version=VERSION, stops=cfg.stops)
     if await asyncio.to_thread(static.load_cached):
         _on_static_index(None, "startup_cache")
     await asyncio.to_thread(_static_tick)
@@ -548,6 +550,7 @@ def health():
     ok = idx is not None and snap.trip_updates_fetched_at and now - snap.trip_updates_fetched_at < 300
     body = {
         "ok": bool(ok),
+        "version": VERSION,
         "problems": problems(now),
         "uptime_s": round(now - started_at),
         "cycle": {

@@ -3,7 +3,7 @@
 POST /v1/boards/<device>/sync, header X-Board-Token, JSON body from the firmware (board-sync.cpp):
   v        1
   device   "departure-board-001"
-  fw       firmware git hash
+  fw       firmware version, e.g. "1.2.0" (docs/versioning.md)
   hw       the hardware it was built for (the core's build.board, e.g. ADAFRUIT_FEATHER_ESP32S3_NOPSRAM)
   mode     0 = the modem sleeps in PSM between syncs, 1 = it's powered off
   modem    {fw, imei, iccid}  first sync after a power-on only (status() shows only the IDs' last 4
@@ -85,7 +85,7 @@ OTA_ERRORS = {0: "none", 1: "no known WiFi", 2: "WiFi join failed", 3: "connect 
               5: "size mismatch", 6: "sha256 mismatch", 7: "flash write failed", 8: "download timed out",
               9: "wrong hardware", 10: "new image couldn't sync", 11: "new image reset before confirming",
               12: "reset during download"}
-# Firmware versions as release-firmware.sh names them (git hash, maybe -dirty-<stamp>); also a safe file name
+# Firmware versions as release-firmware.sh names them (tools/version.sh); also a safe file name
 VERSION_RE = re.compile(r"^[A-Za-z0-9._-]{1,31}$")
 
 

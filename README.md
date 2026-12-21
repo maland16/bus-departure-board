@@ -52,4 +52,4 @@ A Good Display GDEM075T41WT: a 7.5", 800x480 black/white e-paper panel rated for
     - Attach all other bits to the backplane so it can be swapped out easily if needed
 - ~~Cellular connectivity~~ (done, see docs/lte.md)
 - Use [powerfeather ESP32](https://powerfeather.dev/)
-- ~~OTA updates, versioning~~ (done: over a local WiFi network, see docs/ota.md)
+- ~~OTA updates, versioning~~ (done: over a local WiFi network, see docs/ota.md and docs/versioning.md)

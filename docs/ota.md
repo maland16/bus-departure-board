@@ -12,7 +12,7 @@ is the scan for buses' WiFi (a scan, never a connection) on each daytime wake-up
 
    ```toml
    [boards.devices."departure-board-001"]
-   fw = "abc1234"                          # the version release-firmware.sh printed
+   fw = "1.1.0"                            # the version release-firmware.sh printed
    ota_until = 2026-12-06T18:00:00-05:00   # stop trying after this
    ```
 3. **The board finds out** at its next LTE sync (within 6 min, or 30 min when its stop is idle). From then on, every
@@ -59,7 +59,7 @@ The firmware does its own rollback, because TinyUF2's bootloader isn't built wit
 works with the PowerFeather's stock bootloader, which does have rollback.
 
 1. Before rebooting into the new image, the old one stores the partition it's running from (`prev`) and state 6.
-2. The new image's first boot (state 6, `ver` = its own `FW_GIT_HASH`, running from a slot other than `prev`): state
+2. The new image's first boot (state 6, `ver` = its own `FW_VERSION`, running from a slot other than `prev`): state
    3 and `boots` = 1. It skips the low-battery cutoff (the battery was checked minutes ago) and the night-time path
    (the clock is unset after the restart anyway), and syncs over LTE, retrying up to 3 times about 20 s apart.
 3. If a sync succeeds, the image is confirmed: `boots` = 0, plus `esp_ota_mark_app_valid_cancel_rollback()` for
@@ -150,7 +150,7 @@ attempt's numbers (scan and join ms, RSSI, error, download ms, KB) go into that 
 Sync request body (`board-sync.cpp`), new and changed fields:
 
 ```json
-{"v":1, "device":"departure-board-001", "fw":"abc1234", "hw":"ADAFRUIT_FEATHER_ESP32S3_NOPSRAM",
+{"v":1, "device":"departure-board-001", "fw":"1.1.0", "hw":"ADAFRUIT_FEATHER_ESP32S3_NOPSRAM",
  "ota":{"ver":"def5678","st":1,"err":1,"n":0}, ...}
 ```
 
@@ -185,9 +185,12 @@ event.
 
 ### Releasing
 
+The version comes from the newest `fw-vX.Y.Z` tag, so tag first ([versioning.md](versioning.md)). A change that isn't in
+git (`credentials.h`, `board-id-<serial>.h`) doesn't change the version: to send one over the air, use `--dev`.
+
 ```sh
 tools/release-firmware.sh 002 busboard@<vps>              # clean tree only; prints the fw/ota_until lines to add
-tools/release-firmware.sh --dev 002 busboard@<vps>        # bench: uncommitted changes, version <hash>-dirty-<MMDDHHMMSS>
+tools/release-firmware.sh --dev 002 busboard@<vps>        # bench: uncommitted changes, version 1.1.0-dev.<commits>.d<MMDDHHMMSS>
 tools/release-firmware.sh --define OTA_TEST_FAIL_CONFIRM --dev ...   # test builds (see below)
 tools/release-firmware.sh --no-upload ...                 # build and write the files locally only
 ```

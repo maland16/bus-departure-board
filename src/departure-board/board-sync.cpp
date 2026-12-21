@@ -99,7 +99,7 @@ static size_t buildRequest(bool withIdentity) {
   JsonDocument doc;
   doc["v"] = SYNC_VERSION;
   doc["device"] = BOARD_DEVICE;
-  doc["fw"] = FW_GIT_HASH;
+  doc["fw"] = FW_VERSION;
   doc["hw"] = BOARD_HW;
   doc["mode"] = (int)lteGetMode();
   if (otaState() != OTA_STATE_NONE) otaToJson(doc["ota"].to<JsonObject>());

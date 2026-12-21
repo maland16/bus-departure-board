@@ -35,11 +35,14 @@ if [ -z "$board" ]; then
 fi
 firmware_board "$board"
 
-"$repo/tools/update-git-version.sh"
+# A build with extra flags isn't the released version, so it gets a bench version
+stamp=()
+if [ ${#defines[@]} -gt 0 ]; then stamp=(--stamp); fi
+ver="$("$repo/tools/update-git-version.sh" "${stamp[@]}")"
 build="$sketch/build/$board_serial"
 mkdir -p "$build"
 rm -f "$build/departure-board.ino.bin"  # so a failed build can't leave the last image to be flashed
-echo "Building for $board_device (profile $board_profile${defines[*]:+, ${defines[*]}})"
+echo "Building $ver for $board_device (profile $board_profile${defines[*]:+, ${defines[*]}})"
 arduino-cli compile --profile "$board_profile" \
   --build-property "compiler.cpp.extra_flags=$board_flags${defines[*]:+ ${defines[*]}}" \
   --output-dir "$build" "$sketch" | sed -nE '/Sketch uses|Global variables/p'
@@ -71,4 +74,4 @@ done
 
 echo "Uploading to $found"
 arduino-cli upload --profile "$board_profile" -p "$found" --input-dir "$build" "$sketch"
-echo "Flashed $board_device. With a battery attached, press RST if the new sketch doesn't start."
+echo "Flashed $board_device with $ver. With a battery attached, press RST if the new sketch doesn't start."

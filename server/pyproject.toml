@@ -1,6 +1,6 @@
 [project]
 name = "busboard"
-version = "0.1.0"
+version = "0.0.0"  # not used: the version is the server-vX.Y.Z git tag (docs/versioning.md)
 description = "Serves departures to the e-ink bus departure boards from GP Metro's GTFS feeds, and logs predictions vs actual departures"
 requires-python = ">=3.12"
 dependencies = [

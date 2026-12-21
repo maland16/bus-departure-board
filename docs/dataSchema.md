@@ -3,8 +3,8 @@
 Every wake-up is recorded on the board (`src/departure-board/wake-log.cpp`, RTC memory, up to 16 records) and uploaded
 at the next LTE sync in the sync request (`board-sync.cpp`). The server (`server/busboard/boards.py`) stores each
 record in `busboard.db` (`telemetry` table) and, when `[grafana]` is enabled, forwards it to Grafana Cloud as the
-`diagnostics` measurement, tagged with `device` and `fw` (git short hash of the firmware, `-dirty` if built with
-uncommitted changes, `unknown` if `tools/update-git-version.sh` hasn't been run), timestamped with the board's clock.
+`diagnostics` measurement, tagged with `device` and `fw` (the firmware's version, e.g. `1.2.0`, see
+[versioning.md](versioning.md); a git hash for `1.0.0` and older), timestamped with the board's clock.
 So telemetry arrives about one sync (6 min) late, but nothing is lost while the board can't reach the server.
 A board that didn't get a sync's response sends the same records again; the server stores and forwards each
 record once (one row per device, `t` and `wake_count`).

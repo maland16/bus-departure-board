@@ -19,12 +19,18 @@ if [ ! -f "$CONFIG" ]; then
   exit 1
 fi
 
+# From the newest server-vX.Y.Z tag; the server reports it (docs/versioning.md)
+VERSION="$("$HERE/../tools/version.sh" server)"
+echo "Deploying busboard $VERSION to $TARGET"
+
 rsync -a --delete \
   --exclude '.venv/' --exclude 'data/' --exclude 'data-pi/' --exclude 'data-vps/' --exclude '__pycache__/' \
   --exclude '.pytest_cache/' \
   --include 'config.example.toml' --exclude 'config.toml' --exclude 'config.*.toml' \
   "$HERE/" "$TARGET:busboard/"
 rsync -a "$CONFIG" "$TARGET:busboard/config.toml"
+# The host has no git checkout to get the version from. After the copy, whose --delete removes the last deploy's.
+echo "$VERSION" | ssh "$TARGET" "cat > busboard/VERSION"
 
 ssh "$TARGET" bash -s <<'EOF'
 set -euo pipefail

@@ -141,7 +141,7 @@ static void markRolledBack(OtaError err) {
 // rollback, a reset before confirming gets there on its own too; both end up
 // in otaBoot() of the old image.
 static void rollBack(OtaError err) {
-  Serial.printf("OTA: rolling back from %s to %s (error %u)\n", FW_GIT_HASH, rec.prev, err);
+  Serial.printf("OTA: rolling back from %s to %s (error %u)\n", FW_VERSION, rec.prev, err);
   markRolledBack(err);
   const esp_partition_t *prev = esp_partition_find_first(ESP_PARTITION_TYPE_APP, ESP_PARTITION_SUBTYPE_ANY,
                                                          rec.prev[0] ? rec.prev : NULL);
@@ -164,10 +164,10 @@ void otaBoot(void) {
   const char *slot = running ? running->label : "?";
   esp_ota_img_states_t imgState = ESP_OTA_IMG_UNDEFINED;
   esp_ota_get_state_partition(running, &imgState);
-  Serial.printf("OTA: running %s from %s (image state %d), request: %s %s, error %u, %u tries\n", FW_GIT_HASH,
+  Serial.printf("OTA: running %s from %s (image state %d), request: %s %s, error %u, %u tries\n", FW_VERSION,
                 slot, (int)imgState, rec.ver[0] ? rec.ver : "-", stateName(rec.st), rec.err, rec.n);
 
-  const bool isNew = strcmp(rec.ver, FW_GIT_HASH) == 0 && strcmp(slot, rec.prev) != 0;
+  const bool isNew = strcmp(rec.ver, FW_VERSION) == 0 && strcmp(slot, rec.prev) != 0;
   if (isNew && (rec.st == OTA_STATE_DOWNLOADED || (rec.st == OTA_STATE_APPLIED && rec.boots > 0))) {
     // The new image, not yet confirmed. A second unconfirmed boot means the
     // first one reset (crash, watchdog, brownout) before it could sync.
@@ -196,7 +196,7 @@ void otaBoot(void) {
   }
 
   const bool wasUpdating = rec.st == OTA_STATE_APPLIED || rec.st == OTA_STATE_DOWNLOADED;
-  if (wasUpdating && strcmp(rec.ver, FW_GIT_HASH) != 0) {
+  if (wasUpdating && strcmp(rec.ver, FW_VERSION) != 0) {
     if (strcmp(slot, rec.prev) == 0) {
       // We're the old image again: the bootloader rolled back without the new
       // image getting a word in
@@ -243,12 +243,12 @@ void otaConfirmAfterSync(bool syncOk) {
   rec.boots = 0;
   rec.prev[0] = '\0';
   save();
-  Serial.printf("OTA: firmware %s confirmed\n", FW_GIT_HASH);
+  Serial.printf("OTA: firmware %s confirmed\n", FW_VERSION);
 }
 
 void otaNoteRequest(const OtaOffer &offer) {
   if (offer.ver == NULL || offer.ver[0] == '\0') return;
-  if (strcmp(offer.ver, FW_GIT_HASH) == 0) return; // already running it
+  if (strcmp(offer.ver, FW_VERSION) == 0) return; // already running it
   if (strcmp(offer.ver, rec.bad) == 0) {
     if (rec.st != OTA_STATE_ROLLED_BACK || strcmp(rec.ver, offer.ver) != 0) {
       strlcpy(rec.ver, offer.ver, sizeof(rec.ver));
